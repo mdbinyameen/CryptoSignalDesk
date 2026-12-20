@@ -1,0 +1,5 @@
+crypto-signal-desk/dashboard/dist/
+crypto-signal-desk/dashboard/.openai/hosting.json
+crypto-signal-desk/android/*.apk
+crypto-signal-desk/android/build/
+crypto-signal-desk/android/.signing/
