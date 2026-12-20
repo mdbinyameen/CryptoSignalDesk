@@ -17,7 +17,7 @@ mkdir -p build "$work"/{generated,classes,dex}
 "$BT/aapt2" compile --dir res -o "$work/resources.zip"
 "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml --java "$work/generated" -o "$work/base.apk" "$work/resources.zip"
 mapfile -t sources < <(find src "$work/generated" -name '*.java' -print)
-javac -source 8 -target 8 -bootclasspath "$PLATFORM" -d "$work/classes" "${sources[@]}"
+javac --release 8 -classpath "$PLATFORM" -d "$work/classes" "${sources[@]}"
 jar --create --file "$work/classes.jar" -C "$work/classes" .
 "$BT/d8" --release --min-api 26 --lib "$PLATFORM" --output "$work/dex" "$work/classes.jar"
 cp "$work/base.apk" "$work/unaligned.apk"
