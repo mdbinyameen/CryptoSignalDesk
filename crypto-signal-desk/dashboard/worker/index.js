@@ -5,13 +5,34 @@ const json=(v,status=200)=>Response.json(v,{status,headers:{'cache-control':'no-
 async function upstream(url,opt){const r=await fetch(url,{...opt,signal:AbortSignal.timeout(8500)});if(!r.ok)throw Error('Source returned '+r.status);return r;}
 function decode(s){return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,(all,x)=>{const chars={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' '};if(x[0]!=='#')return chars[x.toLowerCase()]||all;const n=x[1].toLowerCase()==='x'?parseInt(x.slice(2),16):Number(x.slice(1));return n>=0&&n<=0x10ffff?String.fromCodePoint(n):all;}).trim();}
 function parseFeed(raw,source){return [...raw.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].slice(0,50).flatMap(([,s])=>{const get=k=>decode(s.match(new RegExp('<'+k+'(?:\\s[^>]*)?>([\\s\\S]*?)<\\/'+k+'>','i'))?.[1]||'');const title=get('title'), url=get('link'), at=Date.parse(get('pubDate'));if(!title||!/^https:\/\//i.test(url)||!Number.isFinite(at))return [];return [{source,title:title.slice(0,250),url,at}];});}
-async function market(symbol,minutes,limit=400){const u=new URL('https://api.kraken.com/0/public/OHLC');u.searchParams.set('pair',assets[symbol][1]);u.searchParams.set('interval',minutes);const j=await (await upstream(u)).json();const rows=Object.entries(j.result||{}).find(([key])=>key!=='last')?.[1];if(j.error?.length||!Array.isArray(rows)||rows.length<65)throw Error('Insufficient Kraken candles');const last=rows.at(-1);const bars=rows.slice(-limit,-1).map(row=>[0,1,2,3,4,6].map(i=>Number(row[i]))).filter(row=>row.every(Number.isFinite));const live=[0,1,2,3,4,6].map(i=>Number(last[i]));return {symbol,price:Number(last[4]),bars,live:live.every(Number.isFinite)?live:null};}
+// Candle timestamps are UTC opening times (seconds). Refuse malformed or
+// missing observations rather than compressing time or imputing prices.
+function validBar(row,minutes){
+ return Array.isArray(row)&&row.length===6&&row.every(Number.isFinite)&&
+  Number.isSafeInteger(row[0])&&row[0]>=0&&row[0]%(minutes*60)===0&&
+  row[3]>0&&row[5]>=0&&row[2]>=Math.max(row[1],row[4])&&row[3]<=Math.min(row[1],row[4]);
+}
+function contiguous(bars,minutes){
+ return Array.isArray(bars)&&bars.length>0&&bars.every((b,i)=>validBar(b,minutes)&&
+  (!i||b[0]-bars[i-1][0]===minutes*60));
+}
+function currentClosed(bars,minutes,now){
+ if(!bars?.length||!Number.isFinite(now))return false;
+ const step=minutes*60;
+ return bars.at(-1)[0]===Math.floor(now/1000/step)*step-step;
+}
+async function market(symbol,minutes,limit=400){const u=new URL('https://api.kraken.com/0/public/OHLC');u.searchParams.set('pair',assets[symbol][1]);u.searchParams.set('interval',minutes);const j=await (await upstream(u)).json();const rows=Object.entries(j.result||{}).find(([key])=>key!=='last')?.[1];if(j.error?.length||!Array.isArray(rows)||rows.length<65)throw Error('Insufficient Kraken candles');const last=rows.at(-1);const normalize=row=>[0,1,2,3,4,6].map(i=>row?.[i]==null||row[i]===''?NaN:Number(row[i]));
+const bars=rows.slice(-limit,-1).map(normalize), live=normalize(last), step=minutes*60;
+if(!contiguous(bars,minutes)||!validBar(live,minutes)||live[0]!==bars.at(-1)[0]+step||live[0]>Math.floor(Date.now()/1000/step)*step)throw Error('Invalid or discontinuous Kraken candles');
+return {symbol,price:live[4],bars,live};}
 async function news(){const rs=await Promise.allSettled(publishers.map(async ([name,url])=>({name,items:parseFeed(await (await upstream(url)).text(),name)})));const sources=rs.flatMap(r=>r.status==='fulfilled'&&r.value.items.length?[r.value.name]:[]);const items=rs.flatMap(r=>r.status==='fulfilled'?r.value.items:[]).filter(n=>n.at>Date.now()-72*3600000&&n.at<Date.now()+300000).sort((a,b)=>b.at-a.at);return {sources,items:items.filter((x,i)=>items.findIndex(y=>y.url===x.url||y.title.toLowerCase()===x.title.toLowerCase())===i).slice(0,55)};}
 async function xSignal(symbol,env){if(!env.X_BEARER_TOKEN)return {status:'not_connected'};const u=new URL('https://api.x.com/2/tweets/counts/recent');const x=symbol==='BTC'?'($BTC OR Bitcoin)':symbol==='ETH'?'($ETH OR Ethereum)':symbol==='SOL'?'($SOL OR Solana)':'$'+symbol;u.search=new URLSearchParams({query:x+' lang:en -is:retweet',granularity:'hour',start_time:new Date(Math.floor(Date.now()/3600000)*3600000-25*3600000).toISOString(),end_time:new Date(Math.floor(Date.now()/3600000)*3600000).toISOString()});try{const j=await(await upstream(u,{headers:{authorization:'Bearer '+env.X_BEARER_TOKEN}})).json();const d=(j.data||[]).sort((a,b)=>Date.parse(a.start)-Date.parse(b.start));if(d.length<2)return {status:'unavailable'};const last=d.at(-1), avg=d.slice(0,-1).reduce((sum,v)=>sum+v.tweet_count,0)/(d.length-1);return {status:'ok',count:last.tweet_count,ratio:avg>0?last.tweet_count/avg:null,since:last.start};}catch{return {status:'unavailable'};}}
 function analyze(c, rules, minutes, now=Date.now()){
+ if(!Array.isArray(c?.bars))return null;
  c={...c,bars:c.bars.slice(-159)};
- const n=c.bars.length, b=c.bars.at(-1), closes=c.bars.map(x=>x[4]), last=b?.[4];
- if(n<60||!last)return null;
+ const n=c.bars.length;
+ if(n<60||!contiguous(c.bars,minutes)||!Number.isInteger(rules.lookback)||rules.lookback<5||rules.lookback>60||n<=rules.lookback||!Number.isFinite(rules.vol)||!Number.isFinite(rules.rsiMax))return null;
+ const b=c.bars.at(-1),closes=c.bars.map(x=>x[4]),last=b[4];
  const ema=(vals,period)=>vals.slice(1).reduce((a,x)=>a+(x-a)*2/(period+1),vals[0]);
  const mean=v=>v.reduce((a,x)=>a+x,0)/v.length;
  const deltas=closes.slice(-15).slice(1).map((x,i)=>x-closes.at(i-15));
@@ -21,13 +42,13 @@ function analyze(c, rules, minutes, now=Date.now()){
  const priorVolume=mean(c.bars.slice(-21,-1).map(x=>x[5])), volume=priorVolume>0?b[5]/priorVolume:0;
  const fast=ema(closes,20), slow=ema(closes,50);
  const long=[last>high,fast>slow,volume>=rules.vol,rsi>=50&&rsi<=rules.rsiMax], short=[last<low,fast<slow,volume>=rules.vol,rsi<=50&&rsi>=100-rules.rsiMax];
- const fresh=now-(b[0]+minutes*60)*1000<=minutes*60_000+180000 && now>=b[0]*1000-120000;
+ const fresh=currentClosed(c.bars,minutes,now);
  const direction=long.filter(Boolean).length>=short.filter(Boolean).length?'Bullish':'Bearish';
  const checks=direction==='Bullish'?long:short, count=checks.filter(Boolean).length;
  return {last, high, low, volume, fast, slow,rsi, fresh, direction, checks,count, eligible:fresh&&count===4, closeAt:(b[0]+minutes*60)*1000};
 }
 function technical(bars,minutes){
- const n=bars.length;if(n<2)return null;
+ const n=bars.length;if(n<2||!contiguous(bars,minutes))return null;
  const close=bars.map(r=>r[4]), vol=bars.map(r=>r[5]), sum=a=>a.reduce((s,v)=>s+v,0);
  const avg=a=>sum(a)/a.length;
  const smooth=(values,len,alpha)=>{let buf=[],last=null;return values.map(v=>{if(!Number.isFinite(v))return null;if(last===null){buf.push(v);if(buf.length<len)return null;last=avg(buf);}else last+=alpha*(v-last);return last;});};
@@ -63,51 +84,90 @@ function technical(bars,minutes){
 const modelRules={lookback:20,vol:1.5,rsiMax:75};
 function quant(bars,benchmark,minutes=60){
  const avg=a=>a.reduce((s,r)=>s+r,0)/a.length, pct=x=>100*x;
- const returns=rows=>{const a=new Map();for(let i=1;i<rows.length;i++)if(rows[i][0]-rows[i-1][0]===60*minutes&&rows[i-1][4]>0&&rows[i][4]>0)a.set(rows[i][0],Math.log(rows[i][4]/rows[i-1][4]));return a;};
+ const returns=rows=>{const a=new Map();for(let i=1;i<rows.length;i++)if(validBar(rows[i],minutes)&&validBar(rows[i-1],minutes)&&rows[i][0]-rows[i-1][0]===60*minutes)a.set(rows[i][0],Math.log(rows[i][4]/rows[i-1][4]));return a;};
  const main=returns(bars), ref=returns(benchmark||[]), last=bars.at(-1), dayBars=1440/minutes, first=bars.find(x=>x[0]===last?.[0]-86400);
- const a=[...main.values()].slice(-240), mu=a.length?avg(a):null, varA=a.length>1? a.reduce((s,x)=>s+(x-mu)**2,0)/(a.length-1):null;
  const cutoff=last?.[0]-240*60*minutes;
+ const a=[...main].filter(([t])=>t>cutoff).map(([,v])=>v), mu=a.length?avg(a):null, varA=a.length>1? a.reduce((s,x)=>s+(x-mu)**2,0)/(a.length-1):null;
  const matched=[...main].filter(([t])=>t>cutoff&&ref.has(t)).map(([t,m])=>[m,ref.get(t)]);
  let corr=null,beta=null;
  if(matched.length>=30){const m=avg(matched.map(x=>x[0])),r=avg(matched.map(x=>x[1]));const vv=matched.reduce((s,[x,y])=>[s[0]+(x-m)**2,s[1]+(y-r)**2,s[2]+(x-m)*(y-r)],[0,0,0]);if(vv[0]>0&&vv[1]>0){corr=Math.max(-1,Math.min(1,vv[2]/Math.sqrt(vv[0]*vv[1])));beta=vv[2]/vv[1];}}
  const losses=a.map(x=>-pct(Math.expm1(x))).sort((x,y)=>y-x), tail=losses.slice(0,Math.max(1,Math.ceil(.05*losses.length)));
- let peak=0,dd=0;for(const c of bars.slice(-241)){peak=Math.max(peak,c[4]);if(peak>0)dd=Math.max(dd,1-c[4]/peak);}
+ let peak=0,dd=0;const window=bars.filter(b=>b[0]>=cutoff);for(const c of window){peak=Math.max(peak,c[4]);if(peak>0)dd=Math.max(dd,1-c[4]/peak);}
  const baseline=benchmark?.find(x=>x[0]===last?.[0]-86400), baseNow=benchmark?.find(x=>x[0]===last?.[0]);
  const ret=first?pct(last[4]/first[4]-1):null, baseRet=baseline&&baseNow?pct(baseNow[4]/baseline[4]-1):null;
- return {n:a.length,pairN:matched.length,annualVol:varA!==null?pct(Math.sqrt(varA*dayBars*365)):null,es:a.length>=60?Math.max(0,avg(tail)):null,drawdown:pct(dd),corr,beta,ret,rel:ret!==null&&baseRet!==null?ret-baseRet:null};
+ return {n:a.length,pairN:matched.length,annualVol:varA!==null?pct(Math.sqrt(varA*dayBars*365)):null,es:a.length>=60?Math.max(0,avg(tail)):null,drawdown:contiguous(window,minutes)?pct(dd):null,corr,beta,ret,rel:ret!==null&&baseRet!==null?ret-baseRet:null};
 }
-function historical(bars,costBps,check,ruleSet){
- const horizon=12, cost=costBps/10000, moves=[], base=[], excursions=[];
- const avg=a=>a.reduce((sum,v)=>sum+v,0)/a.length;
+// Hypothetical equal-weight, hourly-rebalanced comparison. No holdings,
+// leverage, trading recommendation or assumption of independent assets.
+function portfolioRisk(markets,benchmark,now){
+ const symbols=Object.keys(markets),n=240;
+ if(!symbols.length||symbols.length>4)return null;
+ const aligned=bars=>Array.isArray(bars)&&bars.length>=n+1&&contiguous(bars.slice(-n-1),60)&&currentClosed(bars,60,now);
+ if(!aligned(benchmark)||symbols.some(k=>!aligned(markets[k])))return null;
+ const simple=bars=>bars.slice(-n).map((bar,i)=>bar[4]/bars[bars.length-n-1+i][4]-1);
+ const series=symbols.map(k=>simple(markets[k])), btc=simple(benchmark), weight=1/symbols.length;
+ const mixed=btc.map((_,i)=>series.reduce((sum,row)=>sum+row[i]*weight,0));
+ const mean=x=>x.reduce((a,b)=>a+b,0)/x.length;
+ const cov=(x,y)=>{const a=mean(x),b=mean(y);return x.reduce((sum,v,i)=>sum+(v-a)*(y[i]-b),0)/(x.length-1);};
+ const variance=cov(mixed,mixed),marketVariance=cov(btc,btc);
+ const vol=100*Math.sqrt(Math.max(0,variance)*8760);
+ const losses=mixed.map(r=>-100*r).sort((a,b)=>b-a);
+ const es=Math.max(0,mean(losses.slice(0,Math.ceil(.05*n))));
+ const beta=marketVariance>0?cov(mixed,btc)/marketVariance:null;
+ const contributors=symbols.map((symbol,i)=>({symbol,weight:100*weight,riskPct:variance>Number.EPSILON?100*weight*cov(series[i],mixed)/variance:null}));
+ let equity=1,peak=1,drawdown=0;
+ for(const r of mixed){equity*=1+r;peak=Math.max(peak,equity);drawdown=Math.max(drawdown,1-equity/peak);}
+ return {n,annualVol:vol,es,beta,stress:beta===null?null:-5*beta,drawdown:100*drawdown,contributors,from:benchmark.at(-n-1)[0],to:benchmark.at(-1)[0]};
+}
+// Exploratory starter-rule replay, not a backtest of the combined ranking.
+// At signal close t, only bars <= t are visible. Execution is the next
+// open through the 12th holding bar's close; a new signal can occur at exit.
+function historical(bars,costBps,check,ruleSet,benchmark=[]){
+ const horizon=12,warmup=159, cost=costBps/10000, moves=[],base=[],excursions=[],excess=[];
+ if(!Number.isFinite(costBps)||costBps<0||costBps>200)throw RangeError('Round-trip cost must be 0–200 bp');
+ const avg=a=>a.length?a.reduce((sum,v)=>sum+v,0)/a.length:null;
+ const benchmarkByTime=new Map(benchmark.map(b=>[b[0],b]));
+ const net=(start,end)=>100*((end[4]/start[1])*(1-cost)-1);
+ const windowAt=j=>bars.slice(j+1,j+horizon+1);
+ const validWindow=j=>contiguous(bars.slice(j,j+horizon+1),60);
  let tested=0;
- for(let j=64;j+horizon<bars.length;j++){
-  const start=bars[j+1], end=bars[j+horizon];
-  if(start[0]-bars[j][0]!==3600||end[0]-start[0]!==3600*(horizon-1)||!(start[1]>0))continue;
-  const value=100*((end[4]/start[1])*(1-cost)-1);
+ for(let j=warmup-1;j+horizon<bars.length;j++){
+  const history=bars.slice(j-warmup+1,j+1);
+  if(!contiguous(history,60)||!validWindow(j))continue;
+  const result=check({bars:history},ruleSet,60,(bars[j][0]+3600)*1000);
   tested++;
-  const result=check({bars:bars.slice(Math.max(0,j-158),j+1)},ruleSet,60,(bars[j][0]+3600)*1000);
   if(!result?.eligible||result.direction!=='Bullish')continue;
+  const window=windowAt(j),start=window[0],end=window.at(-1),value=net(start,end);
   moves.push(value);
-  excursions.push(100*(Math.min(start[1],...bars.slice(j+1,j+horizon+1).map(b=>b[3]))/start[1]-1));
-  j+=horizon;
+  excursions.push(100*(Math.min(start[1],...window.map(b=>b[3]))/start[1]-1));
+  const ref=window.map(b=>benchmarkByTime.get(b[0]));
+  if(ref.every(Boolean)&&contiguous(ref,60))excess.push(value-net(ref[0],ref.at(-1)));
+  j+=horizon-1;
  }
- // Same fixed entry convention as the signals, with disjoint 12-bar buy/hold windows from the first eligible index.
- for(let j=64;j+horizon<bars.length;j+=horizon+1){
-   const first=bars[j+1],last=bars[j+horizon];
-   if(first[0]-bars[j][0]===3600&&last[0]-first[0]===3600*(horizon-1)&&first[1]>0)base.push(100*((last[4]/first[1])*(1-cost)-1));
+ // Scheduled, disjoint same-asset buys are a descriptive comparator;
+ // BTC is also evaluated over the actual signal holding windows.
+ for(let j=warmup-1;j+horizon<bars.length;j+=horizon){
+  if(validWindow(j)){const w=windowAt(j);base.push(net(w[0],w.at(-1)));}
  }
- const n=moves.length, mean=n?avg(moves):null,wins=n?moves.filter(x=>x>0).length/n:null;
- let ci=null;
- if(n>=12){let seed=20779;const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};const samples=[];
-  for(let k=0;k<500;k++){let i=0,sum=0;while(i<n){const start=(rng()*n)|0;for(let b=0;b<3&&i<n;b++,i++)sum+=moves[(start+b)%n];}samples.push(sum/n);}
-  samples.sort((a,b)=>a-b);ci=[samples[12],samples[487]];
- }
- const reason=n<12?'Too few trades':ci?.[0]>0?'Positive in this sample only':'No reliably positive mean in this sample';
- return {n,tested,costBps,mean,wins,ci,reason,base:base.length?avg(base):null,baseN:base.length,worst:n?Math.min(...moves):null,mae:n?Math.min(...excursions):null,from:bars[64]?.[0]??null,to:bars.at(-1)?.[0]??null};
+ const n=moves.length,mean=avg(moves),wins=n?moves.filter(x=>x>0).length/n:null;
+ const interval=sample=>{
+  if(sample.length<12)return null;
+  let seed=20779;const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  const samples=[];
+  for(let k=0;k<2000;k++){let i=0,sum=0;while(i<sample.length){const start=(rng()*sample.length)|0;for(let b=0;b<3&&i<sample.length;b++,i++)sum+=sample[(start+b)%sample.length];}samples.push(sum/sample.length);}
+  samples.sort((a,b)=>a-b);return [samples[49],samples[1949]];
+ };
+ const ci=interval(moves),excessCi=interval(excess);
+ const reason=n<12?'Too few trades for even an exploratory interval':'Exploratory sample only; no independent validation';
+ let equity=1,peak=1,drawdown=0;
+ for(const value of moves){equity*=1+value/100;peak=Math.max(peak,equity);drawdown=Math.max(drawdown,1-equity/peak);}
+ return {n,tested,costBps,mean,wins,ci,reason,base:avg(base),baseN:base.length,
+  excess:avg(excess),excessN:excess.length,excessCi,compound:n?100*(equity-1):null,exitDrawdown:n?100*drawdown:null,
+  worst:n?Math.min(...moves):null,mae:n?Math.min(...excursions):null,from:bars[warmup-1]?.[0]??null,to:bars.at(-1)?.[0]??null};
 }
 function shortlist(hour,four,quotes,costBps,check,ta,ruleSet,now,riskFn=quant,historyFn=historical){
  const bm=hour.BTC?.bars||[], b4=four.BTC?.bars||[], benchmark=b4.length>=65?ta(b4,240):null;
- const fresh=(bars,m)=>bars.length>=65&&now-(bars.at(-1)[0]+60*m)*1000<=60_000*m+180000&&now>=(bars.at(-1)[0]+60*m)*1000-120000;
+ const fresh=(bars,m)=>bars.length>=159&&contiguous(bars,m)&&currentClosed(bars,m,now);
  const riskOn=fresh(b4,240)&&benchmark?.e50.at(-1)!=null?b4.at(-1)[4]>benchmark.e50.at(-1):null;
  const clamp=(n,min,max)=>Math.max(min,Math.min(max,n)), rows=[];
  for(const [symbol,h] of Object.entries(hour)){
@@ -115,8 +175,8 @@ function shortlist(hour,four,quotes,costBps,check,ta,ruleSet,now,riskFn=quant,hi
   if(!fresh(bar,60)||!fresh(slow,240))continue;
   const a=check(h,ruleSet,60,now), fast=ta(bar,60), lt=ta(slow,240);
   if(!a||!fast||!lt)continue;
-  const q=quotes[symbol];const qc=q&&q.turnover>0&&q.spread>=0? q:null;
-  const s=riskFn(bar,bm), hist=historyFn(bar,costBps,check,ruleSet);
+  const q=quotes[symbol];const qc=q&&Number.isFinite(q.turnover)&&Number.isFinite(q.spread)&&q.turnover>0&&q.spread>=0? q:null;
+  const s=riskFn(bar,bm), hist=historyFn(bar,costBps,check,ruleSet,bm);
   const up1=bar.at(-1)[4]>fast.e20.at(-1)&&fast.e20.at(-1)>fast.e50.at(-1);
   const up4=slow.at(-1)[4]>lt.e20.at(-1)&&lt.e20.at(-1)>lt.e50.at(-1);
   const rsi=fast.rsi.at(-1), atr=100*fast.atr.at(-1)/bar.at(-1)[4];
@@ -126,10 +186,11 @@ function shortlist(hour,four,quotes,costBps,check,ta,ruleSet,now,riskFn=quant,hi
     {ok:qc&&qc.turnover>=1e6&&qc.spread<=30,text:'Kraken 24H turnover ≥ $1m and spread ≤ 30 bp'},
     {ok:atr>=.1&&atr<=3.5,text:'1H ATR between 0.1% and 3.5% of close'},
     {ok:a.eligible&&a.direction==='Bullish',text:'All four closed 1H breakout checks pass'},
-    {ok:hist.n>=12&&hist.ci?.[0]>0,text:'Past sample has ≥12 trades and positive lower mean estimate'}
+    {ok:qc&&costBps>=qc.spread,text:'Round-trip cost scenario covers observed top-of-book spread (fees/impact still unknown)'},
+    {ok:currentClosed(bm,60,now)&&s.n===240&&s.pairN===240,text:'240 contiguous hourly returns aligned with BTC'}
   ];
   const parts={trend:(up1?12:0)+(up4?18:0),momentum:(rsi>=50&&rsi<=72?10:0)+(fast.hist.at(-1)>0?10:0)+(a.volume>=1.5?5:0),liquidity:qc?Math.round(12*clamp((Math.log10(qc.turnover)-5)/3,0,1)+8*clamp(1-qc.spread/30,0,1)):0,risk:s.es!==null?Math.round(8*clamp(1-s.es/4,0,1)+7*clamp(1-atr/4,0,1)):0,relative:s.rel!==null?Math.round(clamp(5+s.rel*2,0,10)):0};
-  const score=qc&&s.es!==null&&s.rel!==null?Object.values(parts).reduce((j,k)=>j+k,0):null;
+  const score=qc&&currentClosed(bm,60,now)&&s.n===240&&s.pairN===240&&s.es!==null&&s.rel!==null?Object.values(parts).reduce((j,k)=>j+k,0):null;
   rows.push({symbol,price:h.price,a,q:qc,stats:s,hist,parts,score,up1,up4,rsi,atr,gates,ready:gates.every(g=>g.ok)&&score!==null});
  }
  rows.sort((a,b)=>Number(b.ready)-Number(a.ready)||(b.score??-1)-(a.score??-1)||a.symbol.localeCompare(b.symbol));
@@ -155,25 +216,25 @@ async function quotes(){
 const htmlHead=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0c131c"><title>Crypto Signal Desk</title><style>
 :root{color-scheme:dark;--bg:#0c131c;--panel:#131f2d;--border:#283b4e;--text:#edf5ff;--dim:#a9bdcc;--cyan:#67ead3;--amber:#ffce89;--red:#ffb5b5;font:16px system-ui}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}main{max-width:1160px;margin:auto;padding:32px 24px 65px}h1{font-size:clamp(2rem,5vw,3.3rem);letter-spacing:-.05em;margin:.12em 0}h2{font-size:1.1rem;margin:.15rem 0 .6rem}.mast{display:flex;align-items:end;justify-content:space-between;gap:20px;padding-bottom:25px}.eyebrow{color:var(--cyan);text-transform:uppercase;letter-spacing:.15em;font-size:.79rem;font-weight:750}p{margin:.35rem 0 .65rem;line-height:1.5}.dim,small{color:var(--dim)}small{font-size:.86rem}.bar,.panel{border:1px solid var(--border);background:var(--panel);border-radius:17px;padding:18px}.bar{display:flex;gap:14px;align-items:end;flex-wrap:wrap;margin-bottom:15px}label{display:grid;gap:6px;font-size:.88rem;color:var(--dim)}button,select,input{border:1px solid var(--border);background:#0d1723;color:var(--text);border-radius:9px;font:inherit;min-height:42px;padding:7px 11px}button{cursor:pointer}button[disabled]{opacity:.55;cursor:not-allowed}button[aria-pressed=true],button.primary{background:var(--cyan);color:#09241f;font-weight:700}a{color:var(--cyan);text-underline-offset:4px}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:15px}.stack{display:grid;gap:15px;align-content:start}.tickers{display:flex;gap:7px;flex-wrap:wrap}.asset-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:10px 0}.big{font-size:2.05rem;font-weight:700;letter-spacing:-.045em}.badge{display:inline-block;border-radius:99px;padding:5px 9px;background:#24374b;font-size:.84rem}.good{color:var(--cyan)}.warn{color:var(--amber)}.neg{color:var(--red)}.chart{width:100%;height:auto;display:block;background:#0d1722;border-radius:12px;margin:10px 0}.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}.fact{background:#0c1723;border-radius:9px;padding:9px;font-variant-numeric:tabular-nums}.fact small{display:block}.list{list-style:none;margin:0;padding:0}.list li{border-top:1px solid var(--border);padding:10px 0;line-height:1.4}.list li:first-child{border-top:0}.filter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.filter input{width:100%}summary{cursor:pointer;font-weight:700}details[open] summary{margin-bottom:12px}.source{border-top:1px solid var(--border);padding:12px 0 0;margin-top:14px}.scan{display:grid;gap:6px}.scan button{text-align:left;display:flex;justify-content:space-between;gap:12px}.scan button small{text-align:right}.footer{margin-top:15px}.checks p{margin:5px 0}.live{color:var(--dim);font-size:.9rem}.toast{min-height:1.4rem}.aiout{white-space:pre-wrap;font-size:.93rem}.xrow{display:flex;flex-wrap:wrap;gap:12px}.xrow a{font-size:.9rem}@media(max-width:730px){main{padding:22px 14px}.grid{grid-template-columns:1fr}.mast{align-items:start;flex-direction:column;gap:4px}.panel,.bar{padding:14px}.bar{gap:10px}.facts{grid-template-columns:repeat(2,1fr)}}
 .chart-controls{display:flex;gap:14px;flex-wrap:wrap;align-items:end;margin-top:12px}.chart-controls fieldset{display:flex;gap:10px;flex-wrap:wrap;margin:0;min-width:0;padding:4px 9px 6px;border:1px solid var(--border);border-radius:10px}.chart-controls legend{font-size:.82rem;color:var(--dim);padding:0 4px}.chart-controls fieldset label{display:flex;gap:4px;align-items:center;min-height:32px;white-space:nowrap}.chart-controls fieldset input{accent-color:var(--cyan);min-height:0;width:17px;height:17px;margin:0}.ohlc{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:.85rem;font-variant-numeric:tabular-nums;margin:10px 0;min-height:24px}.ohlc span{color:var(--dim)}.ohlc strong{color:var(--text)}.ohlc .warn{color:var(--amber)}#chart svg{touch-action:pan-y}.chart text,.mini text{font-family:system-ui;fill:var(--dim);font-variant-numeric:tabular-nums}.chart [data-marker]{pointer-events:none}.mini{width:100%;height:auto;background:#0d1722;border-radius:9px;display:block}.subtech{margin:15px 0 0}.subtech h3{font-size:.94rem;margin:.4rem 0}.subtech .facts{margin:7px 0 9px}.indicator-note{font-size:.88rem;color:var(--dim);margin:.3rem 0}.fact strong{font-size:.93rem}.fact small{font-size:.82rem}#inspect{padding:0;min-height:24px;width:100%;accent-color:var(--cyan)}#inspect-label{margin-bottom:8px}#inspect-label[hidden]{display:none}@media(max-width:520px){.chart-controls{gap:8px}.chart-controls fieldset{gap:7px}.chart-controls fieldset label{font-size:.78rem}.chart-controls select{min-height:36px}.chart text{font-size:16px}.ohlc{gap:3px 8px}}.portfolio{margin-bottom:16px}.portfolio-head{display:flex;gap:14px;justify-content:space-between;align-items:center;flex-wrap:wrap}.portfolio-head h2{font-size:1.35rem;margin-top:.32rem}.portfolio-head input{width:11rem}.compare-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.compare-chart{text-align:left;padding:10px;background:#0d1723;min-width:0}.compare-chart small{display:block}.compare-chart svg{width:100%;height:auto;display:block;margin:.25rem 0}.quant-row{margin:8px 0;background:#0c1723;border:1px solid var(--border);border-radius:11px;padding:10px}.quant-row summary{list-style-position:inside;padding:4px}.quant-table{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:.6rem 0}.quant-table .fact{background:#142537}.gate-list{font-size:.88rem;line-height:1.45;margin:5px 0;padding-left:23px}.method{max-width:81ch}.quant-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}.quant-other{font-size:.89rem;color:var(--dim)}.badge-tight{padding:3px 7px;margin-left:5px}@media(max-width:760px){.compare-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.quant-table{grid-template-columns:repeat(2,minmax(0,1fr))}}</style></head><body><main><header class="mast"><div><div class="eyebrow">Market research / spot USD</div><h1>Crypto Signal Desk</h1><p class="dim">Chart setups, headlines and social activity, kept separate so you can see what actually supports a setup.</p></div><div id="status" class="live" role="status">Connecting to Kraken…</div></header><div class="bar"><label>Timeframe<select id="frame"><option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option></select></label><div><small>Watchlist</small><div id="tickers" class="tickers"></div></div><button id="refresh" class="primary">Refresh</button></div>
-<section class="panel portfolio" aria-labelledby="comparison-title"><div class="portfolio-head"><div><div class="eyebrow">Portfolio research</div><h2 id="comparison-title">Compare your watchlist</h2><p class="dim">Pick up to four coins and compare candlesticks on the selected timeframe. Tap a chart for the full technical view.</p></div><button id="use-shortlist" type="button" disabled>Load top 3 to compare</button></div><div id="compare-choices" class="tickers"></div><p id="compare-status" class="live" aria-live="polite"></p><div id="compare-grid" class="compare-grid"></div><p id="concentration" class="dim">Correlation requires matching closed 1H returns.</p></section>
+<section class="panel portfolio" aria-labelledby="comparison-title"><div class="portfolio-head"><div><div class="eyebrow">Portfolio research</div><h2 id="comparison-title">Compare your watchlist</h2><p class="dim">Pick up to four coins and compare candlesticks on the selected timeframe. Tap a chart for the full technical view.</p></div><button id="use-shortlist" type="button" disabled>Load top 3 to compare</button></div><div id="compare-choices" class="tickers"></div><p id="compare-status" class="live" aria-live="polite"></p><div id="compare-grid" class="compare-grid"></div><p id="concentration" class="dim">Correlation requires matching closed 1H returns.</p><div id="portfolio-risk" class="source" aria-live="polite"></div></section>
 <section class="panel portfolio" aria-labelledby="portfolio-title"><div class="portfolio-head"><div><div class="eyebrow">Quantitative screen · spot only</div><h2 id="portfolio-title">Ranked research watchlist</h2><p id="desk-status" class="dim" role="status">Loading 1H and 4H candles and Kraken quotes…</p></div><label>Round-trip cost scenario (bp)<input id="desk-cost" type="number" min="0" max="200" step="5" value="30"></label></div><p id="desk-regime" class="dim"></p><div id="quant-rows"></div>
 <details class="source"><summary>Model, thresholds and limitations</summary><div class="method">
-<p><strong>Rank out of 100:</strong> trend alignment 30, momentum 25, liquidity 20, downside risk 15, relative strength 10. An unavailable quote, tail sample or BTC relative return means no numerical rank. Ranking is a research priority, not a probability of profit.</p>
+<p><strong>Rank out of 100:</strong> trend alignment 30, momentum 25, liquidity 20, downside risk 15, relative strength 10. A numerical rank requires a current quote and 240 contiguous hourly returns aligned to BTC. Current screen passes are displayed first, then descending score. Ranking is a research priority, not a probability of profit.</p>
 <p><strong>Trend/momentum:</strong> 1H and 4H closing price above EMA20 above EMA50; 1H Wilder RSI between 50 and 72, positive MACD histogram and volume ≥1.5× its trailing mean. Relative strength is the coin’s return minus BTC’s over the same 24 hours. BTC regime is its 4H close versus EMA50.</p>
 <p><strong>Execution/risk:</strong> Kraken 24H quote turnover uses base volume × VWAP; spread is (ask − bid) / midpoint. Annualized volatility uses up to 240 hourly log returns × √8,760 under a stationarity assumption. Hourly 95% expected shortfall is the mean loss in the worst 5% of that sample. Drawdown is the largest close-to-close peak-to-trough decline in the same lookback. BTC beta is covariance divided by BTC variance; correlation uses matched hourly returns. A high reading means two charts can carry similar exposure.</p>
-<p><strong>Historical test:</strong> fixed 1H starter breakout rule, no fitting. After a completed breakout candle, enter at the next open, exit at the close of the 12th holding bar; never overlap simulated trades. Round-trip fees and slippage are a user-set scenario, not actual fills. The baseline uses non-overlapping scheduled 12-bar buys at the same assumed cost. Kraken OHLC limits history to roughly 30 days at 1H. A 500-sample, three-trade block bootstrap estimates the mean interval only when there are 12+ trades. Small samples, changing markets and selection bias can invalidate it. No future profitability claim.</p>
-<p><strong>Review gate:</strong> fresh data, BTC regime supportive, aligned uptrends, spread ≤30 bp and turnover ≥$1m, 1H ATR 0.1–3.5% of price, all four 1H breakout checks, and a positive lower historical mean estimate. No action when the gate is not met. Headline links and X are separate context, not model inputs; X is not connected by default.</p>
+<p><strong>Historical test:</strong> fixed 1H starter breakout rule, no fitting. After a completed breakout candle, enter at the next open, exit at the close of the 12th holding bar; never overlap simulated trades. Round-trip fees and slippage are a user-set scenario, not actual fills. The first 159 candles warm up the starter rule. Scheduled same-asset buys are a descriptive baseline; matched BTC returns use identical entry/exit times and cost. Kraken OHLC limits history to roughly 30 days at 1H. A 2,000-resample, three-trade block bootstrap estimates exploratory mean intervals with at least 12 observations. The test does NOT simulate the combined ranking, historical spreads or the 4H regime. Neither the interval nor a high score demonstrates predictive edge. Independent multi-regime walk-forward validation is required before risking capital.</p>
+<p><strong>Review gate:</strong> fresh data, BTC regime supportive, aligned uptrends, spread ≤30 bp and turnover ≥$1m, 1H ATR 0.1–3.5% of price, all four 1H breakout checks, a cost scenario covering the observed spread, and complete BTC-aligned risk data. These are current screen checks only; historical evidence is shown separately and never promotes a rank into a recommendation. Headline links and X are separate context, not model inputs; X is not connected by default.</p>
 <p><small>Sources: <a href="https://docs.kraken.com/api-reference/market-data/get-ticker-information" target="_blank" rel="noopener noreferrer">Kraken spot ticker</a>; <a href="https://docs.kraken.com/api-reference/market-data/get-ohlc-data" target="_blank" rel="noopener noreferrer">Kraken OHLC</a>; <a href="https://www.fca.org.uk/investsmart/investing-crypto" target="_blank" rel="noopener noreferrer">FCA crypto risk guide</a>.</small></p></div></details></section>
 <div class="grid"><div class="stack"><section class="panel" aria-labelledby="asset-title"><div class="asset-head"><div><h2 id="asset-title">Bitcoin / USD</h2><div id="price" class="big">—</div></div><div id="state" class="badge">Waiting for data</div></div><div class="chart-controls"><label>Chart range<select id="chart-range"><option value="30">30 bars</option><option value="60" selected>60 bars</option><option value="120">120 bars</option><option value="240">240 bars</option></select></label><fieldset><legend>Overlays</legend><label><input id="overlay-ema" type="checkbox" checked> EMAs</label><label><input id="overlay-bb" type="checkbox"> Bands</label><label><input id="overlay-levels" type="checkbox" checked> Levels</label><label><input id="overlay-live" type="checkbox" checked> Open bar</label></fieldset></div><div id="ohlc" class="ohlc" aria-live="polite"></div><div id="chart"></div><label id="inspect-label" hidden>Inspect a candle<input id="inspect" type="range" min="0" max="59" value="58"></label><small id="time">Closed candles only for signals · Kraken spot</small><div id="facts" class="facts"></div><div id="checks" class="checks"></div></section><section class="panel" aria-labelledby="tech-title"><h2 id="tech-title">Technical analysis</h2><p id="tech-note" class="dim">Indicators use completed candles only.</p><div id="technical"></div><p class="source"><small>Method: <a href="https://www.tradingview.com/support/solutions/43000502338-relative-strength-index-rsi/" target="_blank" rel="noopener noreferrer">Wilder RSI</a> is shown here. The starter screener retains its original simple RSI. <a href="https://docs.kraken.com/api-reference/market-data/get-ohlc-data" target="_blank" rel="noopener noreferrer">Kraken OHLC data</a>.</small></p></section><details class="panel" open><summary>Starter chart rules</summary><p id="rulesline" class="dim">Editable examples, not rules from your chats. A chart match requires every check to pass on a closed candle.</p><div class="filter"><label>Lookback candles<input id="lookback" type="number" min="5" max="60" value="20"></label><label>Min volume ×<input id="volume" type="number" min="0.5" max="5" step=".1" value="1.5"></label><label>Bullish RSI ceiling<input id="rsi" type="number" min="51" max="90" value="75"></label></div><p><small>Uses EMA 20/50 and a simple 14-period RSI calculation. Bearish is a risk flag, not a short order. Preferences stay on this browser.</small></p></details></div>
 <div class="stack"><section class="panel"><h2>Setup watch</h2><p id="scan-note" class="dim">Select an asset to inspect the evidence.</p><div id="scan" class="scan"></div></section><section class="panel"><h2>Recent headlines</h2><p id="news-note" class="dim">Checking publisher feeds…</p><ul id="news" class="list"></ul></section><section class="panel"><h2>X activity</h2><p id="social" class="dim">X is not connected.</p><div class="xrow"><a id="xlink" target="_blank" rel="noopener noreferrer">Open latest posts on X</a><a href="https://docs.x.com/x-api/getting-started/pricing" target="_blank" rel="noopener noreferrer">X API access</a></div></section><section class="panel"><h2>AI briefing</h2><p id="ai-note" class="dim">Use the chart snapshot to ask Dot for a sourced read.</p><button id="ai" hidden>Generate AI brief</button> <button id="copy">Copy briefing prompt</button><p id="brief" class="aiout" aria-live="polite"></p><textarea id="copyfallback" hidden readonly rows="6" style="width:100%"></textarea></section></div></div>
 <p class="footer"><small>For research, not a buy or sell instruction. No exchange account, orders or access to funds. Refreshes while open; this page does not send background alerts. A chart match is not proof of a news catalyst.</small></p></main>`;
-function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,modelRules,assets){
+function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,portfolioRisk,modelRules,assets){
  const $=id=>document.getElementById(id), symbols=Object.keys(assets), defaults={lookback:20,vol:1.5,rsiMax:75};
  let rules={...defaults}, selected='BTC', records={}, headlines=[], sources=[], ctx={}, updated=0, busy=false, serial=0, ai=false;
  const esc=s=>String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[x]);
  try{const saved=JSON.parse(localStorage.getItem('signal-desk-v1')||'{}');if(symbols.includes(saved.selected))selected=saved.selected;
  if([15,60,240,1440].includes(saved.frame))$('frame').value=saved.frame;
- for(const k of Object.keys(defaults)){const v=saved.rules?.[k];if(Number.isFinite(v))rules[k]=v;}}
+ for(const k of Object.keys(defaults)){const v=saved.rules?.[k];if(Number.isFinite(v)){const bounds={lookback:[5,60],vol:[.5,5],rsiMax:[51,90]}[k];rules[k]=Math.max(bounds[0],Math.min(bounds[1],k==='vol'?v:Math.round(v)));}}}
  catch{}
  function setInputs(){$('lookback').value=rules.lookback;$('volume').value=rules.vol;$('rsi').value=rules.rsiMax;}
  setInputs();
@@ -253,7 +314,7 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,model
  }
  function render(){
    $('tickers').innerHTML=symbols.map(s=>'<button data-asset="'+s+'" aria-pressed="'+(s===selected)+'">'+s+'</button>').join('');
-   const a=research(), row=records[selected], marketNow=updated&&Date.now()-updated<5*60000, minutes=+$('frame').value;
+   const a=research(), row=records[selected], marketNow=updated&&Date.now()>=updated&&Date.now()-updated<5*60000, minutes=+$('frame').value;
    $('asset-title').textContent=assets[selected][0]+' / USD';$('price').textContent=money(row?.price);
    $('state').textContent=!a?'No usable data':!a.fresh||!marketNow?'Stale · stand aside':a.eligible?a.direction+' chart match':'No chart match';
    $('state').className='badge '+(a?.eligible&&marketNow?'good':'warn');
@@ -308,6 +369,10 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,model
   }).join('');
   return '<svg role="img" aria-label="Last 36 closed candlesticks" viewBox="0 0 '+w+' '+h+'"><path d="M0 24H250 M0 46H250 M0 67H250" stroke="#223448"/>'+s+'</svg>';
  }
+ function comparisonRisk(){
+  if(!deskAt||Date.now()<deskAt||Date.now()-deskAt>6*60000)return null;
+  return portfolioRisk(Object.fromEntries(compare.map(s=>[s,deepHour[s]?.bars])),deepHour.BTC?.bars,Date.now());
+ }
  function renderCompare(){
   $('compare-choices').innerHTML=symbols.map(s=>'<button type="button" data-compare="'+s+'" aria-pressed="'+compare.includes(s)+'">'+s+'</button>').join('');
   if(!compare.length){compareRoot.innerHTML='<p class="dim">No charts selected.</p>';}else{
@@ -318,32 +383,41 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,model
   }
   const matches=[];
   compare.forEach((s,i)=>compare.slice(i+1).forEach(t=>{
-   if(!deepHour[s]||!deepHour[t])return;const v=quant(deepHour[s].bars,deepHour[t].bars).corr;if(v!==null)matches.push({name:s+' / '+t,v});
+   if(!currentClosed(deepHour[s]?.bars,60,Date.now())||!currentClosed(deepHour[t]?.bars,60,Date.now()))return;const v=quant(deepHour[s].bars,deepHour[t].bars).corr;if(v!==null)matches.push({name:s+' / '+t,v});
   }));
   const concentration=matches.sort((a,b)=>b.v-a.v)[0];
-  $('concentration').textContent=concentration&&deskAt&&Date.now()-deskAt<12*60000?'Highest paired 1H return correlation: '+concentration.name+' '+number(concentration.v)+ (concentration.v>=.75?' · high overlap; these can behave like one exposure.':' · correlation can change quickly.'):'Correlation requires at least 30 matching 1H returns and two selected markets.';
+  $('concentration').textContent=concentration&&deskAt&&Date.now()-deskAt<6*60000?'Highest paired 1H return correlation: '+concentration.name+' '+number(concentration.v)+ (concentration.v>=.75?' · high overlap; these can behave like one exposure.':' · correlation can change quickly.'):'Correlation requires at least 30 matching 1H returns and two selected markets.';
+  const exposure=comparisonRisk();
+  $('portfolio-risk').innerHTML='<h3>Hypothetical equal-weight exposure</h3><p class="dim">Hourly rebalanced; no actual holdings. Risk sample: last 240 matching hourly returns. Annualization assumes stationary volatility; the beta stress is a sensitivity, not a prediction.</p>'+
+   (exposure?'<div class="quant-table">'+[
+    [displayPct(exposure.annualVol,1),'Annualized volatility'],
+    [displayPct(exposure.es),'Hourly 95% expected shortfall'],
+    [displayPct(exposure.drawdown),'240H max drawdown'],
+    [signed(exposure.stress),'BTC −5% · beta sensitivity']
+   ].map(([v,k])=>'<div class="fact"><strong>'+esc(v)+'</strong><small>'+esc(k)+'</small></div>').join('')+'</div><p class="quant-other">Variance contribution: '+exposure.contributors.map(x=>esc(x.symbol)+': '+displayPct(x.riskPct,1)+' (weight '+displayPct(x.weight,1)+')').join(' · ')+'. Contributions can be negative for diversifying assets.</p>':'<p class="dim">Risk unavailable until every selected asset and BTC have a complete, current 240-hour sample.</p>');
+
  }
  function recomputeDesk(){
-  if(!deskAt||Date.now()-deskAt>12*60000){desk=null;return;}
+  if(!deskAt||Date.now()<deskAt||Date.now()-deskAt>6*60000){desk=null;return;}
   desk=shortlist(deepHour,deepFour,deepQuotes,costBps,analyze,technical,modelRules,Date.now(),quant,historical);
  }
  function renderDesk(){
   const oldOpen=new Set([...$('quant-rows').querySelectorAll?.('details[open]')||[]].map(e=>e.dataset.quant));
-  let wasStale=false;if(deskAt&&Date.now()-deskAt>12*60000){desk=null;wasStale=true;}
+  let wasStale=false;if(deskAt&&Date.now()-deskAt>6*60000){desk=null;wasStale=true;}else if(deskAt&&desk?.rows.some(r=>!currentClosed(deepHour[r.symbol]?.bars,60,Date.now())||!currentClosed(deepFour[r.symbol]?.bars,240,Date.now()))){desk=null;wasStale=true;}
   const ranks=desk?.rows||[], ready=ranks.filter(r=>r.ready), available=ranks.filter(r=>r.score!==null);
   $('use-shortlist').disabled=available.length===0;
-  $('desk-regime').textContent=desk?(desk.riskOn===null?'BTC regime unavailable':desk.riskOn?'BTC 4H above EMA 50':'Risk-off: BTC 4H at or below EMA 50')+' · '+(ready.length?ready.length+' setup'+(ready.length===1?'':'s')+' passed all model gates.':'No setup passed every gate.'):'';
+  $('desk-regime').textContent=desk?(desk.riskOn===null?'BTC regime unavailable':desk.riskOn?'BTC 4H above EMA 50':'Risk-off: BTC 4H at or below EMA 50')+' · '+(ready.length?ready.length+' setup'+(ready.length===1?'':'s')+' passed current screen checks; not independently validated.':'No setup passed every gate.'):'';
   if(!desk&&wasStale)$('desk-status').textContent='Rank expired. Refresh to request current data.';
   if(!ranks.length){$('quant-rows').innerHTML='<p class="dim">No rankable snapshot. Wait for both timeframes or refresh.</p>';return;}
   const field=(val,label)=>'<div class="fact"><strong>'+esc(val)+'</strong><small>'+esc(label)+'</small></div>';
   $('quant-rows').innerHTML=ranks.map((r,i)=>{
    const {stats:q,hist:h,parts:p}=r;
    const failed=r.gates.filter(g=>!g.ok), related=headlines.filter(n=>new RegExp('(^|[^a-z0-9])(?:'+assets[r.symbol][0]+'|'+r.symbol+')([^a-z0-9]|$)','i').test(n.title)).slice(0,2);
-   const tag=r.score===null?'Unranked':r.ready?'Passed review gates':'Research only';
-   const range=h.from&&h.to?fmt(h.from*1000)+' to '+fmt((h.to+3600)*1000):'Window unavailable';
+   const tag=r.score===null?'Unranked':r.ready?'Screen passes · unvalidated':'Research only';
+   const range=h.from!==null&&h.to!==null?fmt(h.from*1000)+' to '+fmt((h.to+3600)*1000):'Window unavailable';
    const stress=q.beta===null?'—':signed(-5*q.beta);
    return '<details class="quant-row" data-quant="'+r.symbol+'" '+(oldOpen.has(r.symbol)?'open':'')+'><summary>'+esc((r.score===null?'':(i+1)+'. ')+r.symbol)+' <span class="badge badge-tight '+(r.ready?'good':'')+'">'+esc(r.score===null?'No score':r.score+'/100')+'</span> <small>'+tag+'</small></summary>'+
-    '<p class="quant-other">'+esc(r.ready?'Passed model gates; research review only.':r.score===null?'Some market inputs are missing; no numerical rank.':failed[0]?.text?'First failed gate: '+failed[0].text:'Price signals do not imply a forecast.')+'</p>'+
+    '<p class="quant-other">'+esc(r.ready?'Current screen checks pass; no independently validated trading edge.':r.score===null?'Some market inputs are missing; no numerical rank.':failed[0]?.text?'First failed gate: '+failed[0].text:'Price signals do not imply a forecast.')+'</p>'+
     '<div class="quant-table">'+[
      [(r.up1?'Up':'Not aligned')+' / '+(r.up4?'Up':'Not aligned'),'Trend · 1H / 4H'],
      [signed(q.ret)+' / '+(q.rel===null?'—':number(q.rel)+' pp'),'24H return / vs BTC'],
@@ -357,11 +431,14 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,model
      [stress,'If BTC drops 5% · beta only'],
      [money(r.a.low)+' / '+money(r.a.high),'Prior 1H low / high'],
      [h.n+' trades','Historical sample size'],
-     [signed(h.mean)+' / '+signed(h.base),'Mean net / baseline'],
+     [signed(h.mean)+' / '+signed(h.base),'Net mean / scheduled buys ('+h.baseN+')'],
+     [h.excess===null?'—':number(h.excess)+' pp','Mean excess vs BTC · paired '+h.excessN],
+     [h.excessCi?h.excessCi.map(v=>number(v)+' pp').join(' to '):'Insufficient sample','Exploratory BTC excess interval'],
+     [signed(h.compound)+' / '+displayPct(h.exitDrawdown),'Compounded net / exit-only drawdown'],
      [h.wins===null?'—':displayPct(h.wins*100,0),'Win rate after costs'],
-     [h.ci?h.ci.map(signed).join(' to '):'Insufficient sample','Bootstrap mean interval'],
+     [h.ci?h.ci.map(signed).join(' to '):'Insufficient sample','Exploratory net mean interval'],
      [signed(h.worst)+' / '+signed(h.mae),'Worst trade / max adverse move']
-    ].map(([v,k])=>field(v,k)).join('')+'</div><p class="quant-other">Historical window '+esc(range)+'. '+esc(h.reason)+'. Risk sample n='+q.n+'; BTC pairs n='+q.pairN+'.</p><p class="quant-other">Score breakdown: trend '+p.trend+'/30 · momentum '+p.momentum+'/25 · liquidity '+p.liquidity+'/20 · risk '+p.risk+'/15 · BTC-relative '+p.relative+'/10.</p>'+
+    ].map(([v,k])=>field(v,k)).join('')+'</div><p class="quant-other">Starter-rule replay '+esc(range)+'. '+esc(h.reason)+'. Risk sample n='+q.n+'; BTC pairs n='+q.pairN+'.</p><p class="quant-other">Score breakdown: trend '+p.trend+'/30 · momentum '+p.momentum+'/25 · liquidity '+p.liquidity+'/20 · risk '+p.risk+'/15 · BTC-relative '+p.relative+'/10.</p>'+
     '<ul class="gate-list">'+r.gates.map(g=>'<li class="'+(g.ok?'good':'warn')+'">'+(g.ok?'Pass: ':'Wait: ')+esc(g.text)+'</li>').join('')+'</ul>'+
     (related.length?'<p class="quant-other">Headline context, not scored:</p><ul class="gate-list">'+related.map(x=>'<li><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.title)+'</a> · '+esc(x.source)+'</li>').join('')+'</ul>':'<p class="quant-other">No matching headline in the fetched items. This does not establish absence of news.</p>')+
     '<div class="quant-actions"><button type="button" data-dive="'+r.symbol+'">Open '+r.symbol+' analysis</button><button type="button" data-compare="'+r.symbol+'">'+(compare.includes(r.symbol)?'Remove from comparison':'Add to comparison')+'</button></div></details>';
@@ -388,7 +465,7 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,model
   try{
    const u='https://api.kraken.com/0/public/Ticker?pair='+Object.values(assets).map(x=>x[1]).join(',');
    const res=await fetch(u,{signal:AbortSignal.timeout(8500)});if(!res.ok)throw Error('Quotes unavailable');
-   return {at:Date.now(),quotes:{...(server?.quotes||{}),...parseQuotes(await res.json())}};
+   return {at:Math.min(server?.at??Date.now(),Date.now()),quotes:{...(server?.quotes||{}),...parseQuotes(await res.json())}};
   }catch{if(Object.keys(server?.quotes||{}).length)return server;throw Error('Live quotes unavailable');}
  }
  async function reloadDesk(){
@@ -402,12 +479,12 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,model
   $('desk-status').textContent=status;renderCompare();renderDesk();
  }
 
- const snapshot=()=>({symbol:selected,frame:+$('frame').value,source:'Kraken spot; closed candles',fetchedAt:updated,starterRules:rules,chart:research(),quantitative:desk?.rows.find(d=>d.symbol===selected)||null,technicals:records[selected]?latestTechnical(technical(records[selected].bars,+$('frame').value)):null,headlines:matching().slice(0,5),x:ctx[selected]||{status:'not_connected'}});
+ const snapshot=()=>{recomputeDesk();return ({symbol:selected,frame:+$('frame').value,source:'Kraken spot; closed candles',fetchedAt:updated,starterRules:rules,chart:research(),quantitative:desk?.rows.find(d=>d.symbol===selected)||null,hypotheticalComparison:comparisonRisk(),technicals:records[selected]?latestTechnical(technical(records[selected].bars,+$('frame').value)):null,headlines:matching().slice(0,5),x:ctx[selected]||{status:'not_connected'}});};
  $('copy').onclick=async()=>{const prompt='Review this crypto snapshot as a risk-first portfolio analyst. Explain the factor contributions, benchmark-relative return, concentration, scenario risk, liquidity, and historical test limits. Verify freshness and linked news, check recent public X posts if accessible, and never infer sentiment from post counts. Report no setup when the gates fail. Do not place trades. Snapshot: '+JSON.stringify(snapshot());try{await navigator.clipboard.writeText(prompt);$('brief').textContent='Copied. Paste into your Dot chat for an AI read.';}catch{$('copyfallback').hidden=false;$('copyfallback').value=prompt;$('copyfallback').select();}};
  $('ai').onclick=async()=>{const s=selected,f=$('frame').value;$('ai').disabled=true;$('brief').textContent='Preparing source-grounded analysis…';try{const j=await fetchJson('/api/brief?asset='+s+'&frame='+f,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rules})});if(s===selected&&f===$('frame').value)$('brief').textContent=j.text;}catch{if(s===selected&&f===$('frame').value)$('brief').textContent='AI briefing unavailable. You can still copy the snapshot.';}finally{render();}};
- render();reload();reloadDesk();setInterval(()=>{if(!document.hidden)reloadDesk();},300000);setInterval(()=>{if(!document.hidden&&!busy)reload(false);},90000);setInterval(()=>{if(!document.hidden&&!busy)reload();},600000);
+ render();reload();reloadDesk();setInterval(()=>{if(!document.hidden)render();},30000);setInterval(()=>{if(!document.hidden)reloadDesk();},300000);setInterval(()=>{if(!document.hidden&&!busy)reload(false);},90000);setInterval(()=>{if(!document.hidden&&!busy)reload();},600000);
 }
-const script='('+frontend.toString()+')('+analyze.toString()+','+technical.toString()+','+quant.toString()+','+historical.toString()+','+shortlist.toString()+','+parseQuotes.toString()+','+JSON.stringify(modelRules)+','+JSON.stringify(assets)+');';
+const script='const validBar='+validBar.toString()+';const contiguous='+contiguous.toString()+';const currentClosed='+currentClosed.toString()+';('+frontend.toString()+')('+analyze.toString()+','+technical.toString()+','+quant.toString()+','+historical.toString()+','+shortlist.toString()+','+parseQuotes.toString()+','+portfolioRisk.toString()+','+JSON.stringify(modelRules)+','+JSON.stringify(assets)+');';
 async function aiBrief(request,symbol,minutes,env){
  if(!env.OPENAI_API_KEY)return json({error:'AI not connected'},503);
  if(!request.headers.get('origin')||request.headers.get('origin')!==new URL(request.url).origin)return json({error:'Same-origin request required'},403);
@@ -422,7 +499,7 @@ async function aiBrief(request,symbol,minutes,env){
  const text=result.output?.flatMap(v=>v.content||[]).filter(p=>p.type==='output_text').map(p=>p.text).join('\n').trim();
  return text?json({text}):json({error:'No brief available'},503);
 }
-export { analyze, parseFeed, technical, quant, historical, shortlist, modelRules };
+export { analyze, parseFeed, technical, quant, historical, shortlist, modelRules, validBar, contiguous, currentClosed, portfolioRisk };
 export default {async fetch(request,env={}){
  const u=new URL(request.url), p=u.pathname, symbol=u.searchParams.get('asset')||'BTC', minutes=Number(u.searchParams.get('frame')||60);
  const method=p==='/api/brief'?'POST':'GET';if(request.method!==method)return json({error:'Method not allowed'},405);
@@ -430,7 +507,7 @@ export default {async fetch(request,env={}){
  try{
  if(p==='/')return new Response(htmlHead+'<script src="/app.js" defer></script></body></html>',{headers:{'content-type':'text/html;charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'self'; connect-src 'self' https://api.kraken.com; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"}});
  if(p==='/app.js')return new Response(script,{headers:{'content-type':'application/javascript;charset=utf-8','x-content-type-options':'nosniff'}});
- if(p==='/api/market'){const result=await Promise.allSettled(Object.keys(assets).map(s=>market(s,minutes,u.searchParams.get("deep")==="1"&&minutes===60?720:400)));return json({at:Date.now(),ai:!!env.OPENAI_API_KEY,results:result.flatMap(x=>x.status==='fulfilled'?[x.value]:[])});}
+ if(p==='/api/market'){const symbols=Object.keys(assets),result=await Promise.allSettled(symbols.map(s=>market(s,minutes,u.searchParams.get("deep")==="1"&&minutes===60?720:400)));return json({at:Date.now(),ai:!!env.OPENAI_API_KEY,results:result.flatMap(x=>x.status==='fulfilled'?[x.value]:[]),unavailable:result.flatMap((x,i)=>x.status==='rejected'?[{symbol:symbols[i],reason:x.reason?.message==='Invalid or discontinuous Kraken candles'?'Invalid/discontinuous candles':x.reason?.message==='Insufficient Kraken candles'?'Insufficient candles':'Source unavailable'}]:[])});}
  if(p==='/api/quotes')return json({at:Date.now(),quotes:await quotes()});
  if(p==='/api/news')return json(await news());
  if(p==='/api/x')return json(await xSignal(symbol,env));
