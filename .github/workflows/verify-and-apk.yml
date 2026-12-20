@@ -1,0 +1,59 @@
+name: Verify and build Android APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'crypto-signal-desk/**'
+      - '.github/workflows/verify-and-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: crypto-signal-desk/dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm test
+      - run: npm run build && npm run validate
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crypto-signal-desk/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify signal math
+        run: |
+          mkdir -p build/signal-tests
+          javac -d build/signal-tests src/app/signals/cryptodesk/SignalMath.java test/SignalMathTest.java
+          java -cp build/signal-tests app.signals.cryptodesk.SignalMathTest
+      - name: Ensure Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build and verify signed test APK
+        run: bash build-standard.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Crypto-Signal-Desk-APK
+          path: |
+            crypto-signal-desk/android/build/Crypto-Signal-Desk.apk
+            crypto-signal-desk/android/build/Crypto-Signal-Desk.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
