@@ -1,0 +1,47 @@
+name: Publish research dashboard
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'crypto-signal-desk/dashboard/**'
+      - '.github/workflows/publish-pages.yml'
+  schedule:
+    - cron: '17,47 * * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: research-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify and build browser edition
+        working-directory: crypto-signal-desk/dashboard
+        run: |
+          npm test
+          node scripts/build-pages.mjs
+          node --check dist/pages/app.js
+          node --check dist/pages/research.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: crypto-signal-desk/dashboard/dist/pages
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish static dashboard
+        id: deployment
+        uses: actions/deploy-pages@v4
