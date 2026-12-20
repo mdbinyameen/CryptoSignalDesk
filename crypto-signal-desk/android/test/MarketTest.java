@@ -6,7 +6,7 @@ final class MarketTest {
  public static void main(String[] args)throws Exception{
   long time=System.currentTimeMillis();long candles=(time/3600000)*3600-80*3600;
   List<SignalMath.Bar> bars=new ArrayList<>();
-  for(int i=0;i<80;i++){double q=100+Math.sin(i*2)*2+i*.012;bars.add(new SignalMath.Bar(candles+i*3600,q,q+.3,q-.3,q+(i==79?4:0),i==79?300:100));}
+  for(int i=0;i<80;i++){double q=100+Math.sin(i*2)*2+i*.012;bars.add(new SignalMath.Bar(candles+i*3600,q,q+.3+(i==79?4:0),q-.3,q+(i==79?4:0),i==79?300:100));}
   check(SignalMath.setup(bars,60,time).equals("Bullish chart match"),"synthetic breakout");
   check(SignalMath.setup(bars,60,time+10800000).equals("Stale candle"),"stale candle");
   check(SignalMath.setup(bars.subList(0,20),60,time).equals("Insufficient history"),"missing history");
