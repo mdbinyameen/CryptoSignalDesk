@@ -9,9 +9,17 @@ final class SignalMath {
     }
     static String setup(List<Bar> b,int minutes,long now) {
         int n=b.size(); if(n<60) return "Insufficient history";
+        long step=minutes*60L;
+        if(step<=0) return "Invalid candle series";
+        for(int i=0;i<n;i++){
+            Bar x=b.get(i);
+            if(x==null||x.time<0||x.time%step!=0||(i>0&&x.time-b.get(i-1).time!=step)
+                ||!Double.isFinite(x.open)||!Double.isFinite(x.high)||!Double.isFinite(x.low)
+                ||!Double.isFinite(x.close)||!Double.isFinite(x.volume)||x.low<=0||x.volume<0
+                ||x.high<Math.max(x.open,x.close)||x.low>Math.min(x.open,x.close)) return "Invalid candle series";
+        }
         Bar last=b.get(n-1);
-        long closedAt=(last.time+minutes*60L)*1000L;
-        if (now-closedAt>minutes*60_000L+180_000L || now<last.time*1000L-120_000L) return "Stale candle";
+        if(last.time!=(now/1000L/step)*step-step) return "Stale candle";
         double high=-Double.MAX_VALUE,low=Double.MAX_VALUE,volume=0;
         for(int i=n-21;i<n-1;i++){Bar x=b.get(i);high=Math.max(high,x.high);low=Math.min(low,x.low);volume+=x.volume;}
         double fast=b.get(0).close,slow=fast;

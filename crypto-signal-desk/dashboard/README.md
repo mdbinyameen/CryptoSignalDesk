@@ -1,37 +1,38 @@
-# Sites Worker ESM starter
+# Crypto Signal Desk — quantitative research dashboard
 
-Use this starter for a static microsite, click counter, or simple internal UI whose state is browser-scoped. It has no dependencies and needs no install.
+A read-only spot-USD research terminal for eight Kraken pairs. It does not connect to exchange accounts, execute orders, estimate a probability of profit, or manage a real portfolio.
 
-Edit `worker/index.js`, then publish through the Sites hosting workflow with this starter's build and validation in `commands`.
+## Reproduce the checks
 
-The build copies only `worker/index.js` and `.openai/hosting.json`. Do not add standalone asset files. Embed any essential raster bytes in `worker/index.js` and serve or reference them as a data URL.
+Requires Node.js 24+ and Bash; no package installation.
 
-Pass these argument arrays as `commands`:
-
-```json
-[
-  ["bash", "scripts/build.sh"],
-  ["node", "scripts/validate-artifact.mjs"]
-]
+```sh
+npm test
+npm run build
+npm run validate
+npm run dev
 ```
 
-The deterministic build produces:
+Preview defaults to port 5173. Tests are deterministic synthetic market fixtures and mocked upstream responses, not evidence of investment performance.
 
-```text
-dist/
-├── .openai/
-│   └── hosting.json
-└── server/
-    └── index.js
-```
+The build creates `dist/server/index.js` with an ESM `default.fetch` export. If a real hosting manifest is supplied at `.openai/hosting.json` (or an example exists at `.openai/hosting.example.json`), it is copied into the artifact. Otherwise the build and local validation are portable; deployment is **not** validated. Run `npm run validate:hosting` before deployment to require a manifest. Do not commit a private project ID or secrets.
 
-`dist/server/index.js` is an ES module with a default export containing `fetch(request, env, ctx)`. Edit `worker/index.js`, not the generated file under `dist/`.
+Optional host secrets: `X_BEARER_TOKEN` and `OPENAI_API_KEY`. Both can incur costs. Only enable these endpoints in an authenticated, rate-limited private deployment. Same-origin checks are not user authentication. News headlines and X counts are separate context and do not contribute to the model. All ranking and risk analytics work without model credentials.
 
-# Crypto Signal Desk
-Private read-only practice/research watchlist. Market data is from Kraken spot OHLC. RSS is from CoinDesk and The Block. News title matches and X counts are context, not price confirmation. No orders or exchange credentials. Rules are starter examples editable per browser.
+## Model and evidence
 
-Optional protected Site secrets: X_BEARER_TOKEN (authenticated recent counts; X can bill usage) and OPENAI_API_KEY (on-demand brief; API can bill usage). Never put either in client code. The copy prompt works without either secret. No secrets are required for market data or RSS.
+- **Data admission:** strict positive-price OHLC, nonnegative volume, finite values, ordered and contiguous UTC bar opens. Kraken's final bar is display-only. A current signal must use the most recently completed candle; a missing candle, duplicate timestamp or malformed series fails closed. An asset can be unavailable rather than showing a fabricated value.
+- **Rank:** explicit 0–100 heuristic (trend 30, momentum 25, liquidity 20, risk 15, relative return 10), not fitted alpha or a calibrated probability. Requires current 1H/4H data, finite quotes, 240 complete hourly returns aligned with BTC and a defined relative return. Current review checks are separate from score and include exact freshness, liquidity/spread, ATR, trend/regime, breakout and cost-scenario consistency. A pass is a research screen, not a trade recommendation.
+- **Trade replay:** fixed starter-rule replay with 159 closed bars of warm-up, signal at close, next-bar open entry, exit at the 12th holding-bar close, no overlapping positions. The user-specified round-trip cost is a multiplicative haircut to exit proceeds relative to gross return. Scheduled same-asset buys and identically timed BTC windows are comparators; paired excess is measured in percentage points. An exploratory block bootstrap (2,000 resamples, three-trade blocks, at least 12 observations) cannot establish out-of-sample evidence. Compounded return and exit-only drawdown assume sequential reinvestment and do not model intratrade equity.
+- **Comparison risk:** hypothetical equal-weight, hourly-rebalanced basket of selected charts, not actual holdings. Uses 240 aligned arithmetic hourly returns, sample covariance, volatility annualized by √8,760, empirical worst-5% mean loss, peak-to-trough compounded drawdown, BTC beta, and covariance contribution to basket variance. A BTC −5% shock shows linear beta sensitivity only and excludes residual risk. No diversification benefit is inferred without the matched return sample.
+- **Limitations:** the REST OHLC response contains at most 720 recent candles, so hourly history covers less than 30 days. The replay evaluates the starter signal, not the full cross-sectional rank, 4H market regime, or liquidity filters. Current spread and turnover do not represent historical execution. Fee tiers, price impact, order-book depth, latency, outages, survivor bias, multiple testing, and changing regimes are unmodeled. The cost scenario is not a fill estimate.
 
-The chart can display OHLC and volume, 30–240 calendar bars from the selected interval, an optional unfinished candle, EMA (20/50/200), Bollinger Bands, and prior breakout levels. The technical readout uses only completed candles: Wilder RSI/ADX/ATR, MACD, stochastic, OBV change, approximate UTC-session VWAP, support/resistance, previous-bar pivots, range retracements and descriptive candle patterns. The existing starter screener retains simple RSI and its original EMA lookback.
+Do not promote this model into capital allocation without an independently held-out, multi-regime walk-forward study using archived timestamped OHLC, spreads and realistic execution assumptions. Record frozen rules, data vintages, benchmark, turnover, fee/slippage sensitivity and uncertainty before inspecting out-of-sample returns.
 
-The portfolio screen is a fixed 1H/4H, spot-USD, research-only ruleset. See the visible Method section for scoring weights, setup gates, return sampling, fees, and the historical test. The comparison view supports up to four user-selected candlestick charts and a BTC or pairwise correlation readout. The separate editable starter screener and Android snapshot are unchanged.
+## Source contracts
+
+- [Kraken spot OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data)
+- [Kraken spot ticker](https://docs.kraken.com/api-reference/market-data/get-ticker-information)
+- [Kraken downloadable historical OHLCVT](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data)
+
+Edit `worker/index.js` rather than generated output. The worker embeds the browser script, so the same research functions are exercised in tests and used by the dashboard.

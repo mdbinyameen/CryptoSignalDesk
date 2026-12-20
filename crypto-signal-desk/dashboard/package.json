@@ -1,8 +1,10 @@
 {
-  "name": "sites-worker-esm-starter",
+  "name": "crypto-signal-desk",
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node verify.mjs",
+    "validate:hosting": "node scripts/validate-artifact.mjs --require-hosting",
     "build": "bash scripts/build.sh",
     "validate": "node scripts/validate-artifact.mjs",
     "dev": "node --use-env-proxy scripts/preview.mjs"

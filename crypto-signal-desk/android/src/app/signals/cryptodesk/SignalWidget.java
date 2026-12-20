@@ -61,10 +61,10 @@ public final class SignalWidget extends AppWidgetProvider {
    v.setImageViewBitmap(R.id.chart,null);
   }else{
    v.setTextViewText(R.id.price,Market.price(s.price));
-   boolean stale=s.fetched<=0||now-s.fetched>45*60_000L;
+   boolean stale=s.fetched<=0||s.fetched>now||now-s.fetched>45*60_000L;
    String label=error!=null?error:stale?"Saved snapshot":SignalMath.setup(s.bars,Market.FRAMES[frame],now);
    v.setTextViewText(R.id.setup,label);
-   v.setTextColor(R.id.setup,label.startsWith("Bullish")?MINT:label.startsWith("Bearish")?RED:stale||error!=null||label.startsWith("Stale")?AMBER:TEXT);
+   v.setTextColor(R.id.setup,label.startsWith("Bullish")?MINT:label.startsWith("Bearish")?RED:stale||error!=null||(label.startsWith("Stale")||label.startsWith("Invalid"))?AMBER:TEXT);
    SimpleDateFormat f=new SimpleDateFormat("MMM d, HH:mm",Locale.getDefault());f.setTimeZone(TimeZone.getTimeZone("UTC"));
    v.setTextViewText(R.id.stamp,"Kraken · "+f.format(new Date(s.fetched))+" UTC");
    v.setImageViewBitmap(R.id.chart,draw(s.bars));
