@@ -19,6 +19,12 @@ The build creates `dist/server/index.js` with an ESM `default.fetch` export. If 
 
 Optional host secrets: `X_BEARER_TOKEN` and `OPENAI_API_KEY`. Both can incur costs. Only enable these endpoints in an authenticated, rate-limited private deployment. Same-origin checks are not user authentication. News headlines and X counts are separate context and do not contribute to the model. All ranking and risk analytics work without model credentials.
 
+## Browser edition on GitHub Pages
+
+[Open the public browser dashboard](https://mdbinyameen.github.io/CryptoSignalDesk/). GitHub Actions publishes the static version on changes to the dashboard and refreshes the public market-data snapshots twice per hour (scheduled runs can be delayed). The browser first requests public Kraken market data, otherwise it reads the last deployed snapshot. The original observation timestamp and closed-candle freshness checks remain enforced; a fallback snapshot may not qualify for a current score or signal. Private AI and X endpoints are disabled. Headline context is collected during the scheduled build and stays separate from the score.
+
+Build the browser edition locally with `node scripts/build-pages.mjs --offline` to create `dist/pages` without fetching market data, or omit `--offline` to include current public snapshots. Serve the directory through HTTP rather than opening the file directly. The offline build contains no invented market data.
+
 ## Model and evidence
 
 - **Data admission:** strict positive-price OHLC, nonnegative volume, finite values, ordered and contiguous UTC bar opens. Kraken's final bar is display-only. A current signal must use the most recently completed candle; a missing candle, duplicate timestamp or malformed series fails closed. An asset can be unavailable rather than showing a fabricated value.
