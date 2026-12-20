@@ -47,6 +47,8 @@ jobs:
           java -cp build/signal-tests app.signals.cryptodesk.SignalMathTest
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
       - name: Ensure Android SDK
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build and verify signed test APK
