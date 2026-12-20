@@ -17,7 +17,7 @@ Requires Node.js 24+ and Bash. No package installation is required.
     npm run validate
     npm run dev
 
-The preview defaults to port 5173. Configure a hosting project separately; the committed example deliberately carries no existing deployment ID. Optional X and model tokens belong in your host's secret store, not in Git. The ranking, market feeds and standard indicators do not require credentials.
+The preview defaults to port 5173. Configure a hosting project separately; a hosting manifest is intentionally omitted from this repository. Optional X and model tokens belong in your host's secret store, not in Git. The ranking, market feeds and standard indicators do not require credentials.
 
 ## Android
 
@@ -25,4 +25,4 @@ See [build instructions](android/README.md). The app uses public Kraken market d
 
 ## Scope
 
-The model scores a research watchlist, not a probability of profit. Review methodology and limitations in the dashboard before interpreting rankings. Private host settings, signing material, installed SDKs, cached market data and generated output are intentionally omitted.
+The model scores a research watchlist, not a probability of profit. The historical replay tests a starter rule and is not independently validated. Review methodology and limitations in the dashboard before interpreting rankings. Private host settings, signing material, installed SDKs, cached market data and generated output are intentionally omitted.
