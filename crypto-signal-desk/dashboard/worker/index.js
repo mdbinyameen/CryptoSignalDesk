@@ -235,6 +235,87 @@ function ridgeForecast4h(bars, now) {
  }
  return null;
 }
+function holdingFeatures(asset, btc, time, blocks){
+ const step=14400;
+ const clamp=(value,limit)=>Math.min(limit,Math.max(-limit,value));
+ const bars=[], market=[];
+ for(let lag=42;lag>=1;lag--){
+  const stamp=time-lag*step;
+  const b=asset.get(stamp),m=btc.get(stamp);
+  if(!b||!m)return null;
+  bars.push(b);market.push(m);
+ }
+ const last=41;
+ const returns=(data,n)=>100*Math.log(data[last][4]/data[last-n][4]);
+ const vol=(data,n)=>{
+  let sum=0;
+  for(let i=last-n+1;i<=last;i++)sum+=(100*Math.log(data[i][4]/data[i-1][4]))**2;
+  return Math.max(.15,Math.sqrt(sum/n));
+ };
+ const scale=vol(bars,18), ref=vol(market,18);
+ const norm=n=>clamp(returns(bars,n)/(scale*Math.sqrt(n)),4);
+ const relative=clamp((returns(bars,6)-returns(market,6))/(scale*Math.sqrt(6)),4);
+ const turnover=n=>bars.slice(-n).reduce((sum,row)=>sum+row[4]*row[5],0);
+ const recent=norm(1), marketDay=clamp(returns(market,6)/(ref*Math.sqrt(6)),4);
+ const x=[1,recent,norm(2),norm(6),norm(30),marketDay,relative,
+  clamp(Math.log(vol(bars,3)/scale),2),clamp(Math.log(7*turnover(6)/turnover(42)),3),
+  clamp(recent*marketDay,4),clamp(recent*Math.log(scale),4)];
+ return {x,scale:scale*Math.sqrt(blocks),liquid:turnover(6)>=1e6};
+}
+function holdingNet(ratio,side,taker,blocks){
+ const fee=taker/10000, slip=5/10000;
+ const shortCarry=(2+2*blocks)/10000;
+ return 100*(side===1 ? ratio*(1-slip)*(1-fee)-(1+slip)*(1+fee) :
+  (1-slip)*(1-fee)-ratio*(1+slip)*(1+fee)-shortCarry);
+}
+const holdingWeights = {
+ "24": [
+  0.007145594932170831,
+  -0.0020618379817650715,
+  0.0038681098773775766,
+  -0.0068130953691638435,
+  0.002749420736317057,
+  0.024327686581692147,
+  0.007317032584383643,
+  0.039853188570468615,
+  0.022047580092320235,
+  -0.004778769893689586,
+  0.009092015327217495
+ ],
+ "72": [
+  0.04866895433468641,
+  -0.17016560900337951,
+  0.12166692285678604,
+  0.01283378849631795,
+  -0.010432542463045721,
+  -0.046618632184517936,
+  -0.006162013063654593,
+  0.052634843363068125,
+  0.07378967988399494,
+  -0.021227701269738705,
+  0.13185055414892152
+ ]
+};
+function previewHolding(asset,btc,now,hours,taker){
+ const weights=holdingWeights[hours];
+ if(!weights||![38,80].includes(taker))return null;
+ const recent=asset?.slice(-42), reference=btc?.slice(-42);
+ if(!currentClosed(recent,240,now)||!currentClosed(reference,240,now)||
+  !contiguous(recent,240)||!contiguous(reference,240))return null;
+ const asOf=recent.at(-1)[0]+14400;
+ const keyed=bars=>new Map(bars.filter(b=>b[5]>0).map(b=>[b[0],b]));
+ const blocks=hours/4;
+ const feature=holdingFeatures(keyed(recent),keyed(reference),asOf,blocks);
+ if(!feature)return null;
+ const gross=feature.scale*feature.x.reduce((sum,x,i)=>sum+x*weights[i],0);
+ const longNet=holdingNet(1+gross/100,1,taker,blocks);
+ const shortNet=holdingNet(1+gross/100,-1,taker,blocks);
+ const side=!feature.liquid?'Hold':longNet>.15?'Long':shortNet>.15?'Short':'Hold';
+ const reason=!feature.liquid?'24H turnover below $1 million':
+  side==='Hold'?'Forecast falls short of costs plus 15 bp':'Forecast clears modeled costs plus 15 bp';
+ const entry=asOf+14400;
+ return {gross,longNet,shortNet,side,reason,asOf,entry,exit:entry+hours*3600};
+}
 function outlook(f,costBps,marketOk,trend){
  const hold=reason=>({side:'Hold',reason});
  if(!f)return hold('Insufficient comparable history');
@@ -307,6 +388,11 @@ const htmlHead=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta
 <section class="panel portfolio"><div class="eyebrow">Directional research · last closed hour + 4H</div>
 <h2>Long, Short or Hold</h2><p id="outlook-summary" role="status"></p><p id="selected-outlook"></p>
 <p class="dim">Hold means no new position. The historical evidence gate keeps Long and Short in research mode. Expand an asset for its latest forecast and <a href="https://github.com/mdbinyameen/QuantSignalDesk/blob/main/docs/BACKTEST.md">read the multi-year backtest</a>.</p></section>
+<section class="panel portfolio" aria-labelledby="holding-title">
+<div class="portfolio-head"><div><div class="eyebrow">Paper signals</div><h2 id="holding-title">24-hour and 72-hour forecasts</h2></div>
+<label>Kraken taker fee per fill<select id="holding-fee"><option value="80">80 bp · entry tier</option><option value="38">38 bp · lower tier scenario</option></select></label></div>
+<div id="holding-output" class="dim" aria-live="polite"></div>
+<p class="dim">Choose a coin above. Forecasts refresh on closed 4H candles. The test replay sampled non-overlapping windows. <a href="https://github.com/mdbinyameen/QuantSignalDesk/blob/main/docs/HOLDING_PERIODS.md">See the long and short backtest</a>.</p></section>
 <section class="panel portfolio" aria-labelledby="comparison-title"><div class="portfolio-head"><div><div class="eyebrow">Portfolio research</div><h2 id="comparison-title">Compare your watchlist</h2><p class="dim">Pick up to four coins and compare candlesticks on the selected timeframe. Tap a chart for the full technical view.</p></div><button id="use-shortlist" type="button" disabled>Load top 3 to compare</button></div><div id="compare-choices" class="tickers"></div><p id="compare-status" class="live" aria-live="polite"></p><div id="compare-grid" class="compare-grid"></div><p id="concentration" class="dim">Correlation requires matching closed 1H returns.</p><div id="portfolio-risk" class="source" aria-live="polite"></div></section>
 <section class="panel portfolio" aria-labelledby="portfolio-title"><div class="portfolio-head"><div><div class="eyebrow">Quantitative screen · spot only</div><h2 id="portfolio-title">Ranked research watchlist</h2><p id="desk-status" class="dim" role="status">Loading 1H and 4H candles and Kraken quotes…</p></div><label>Round-trip cost scenario (bp)<input id="desk-cost" type="number" min="0" max="200" step="5" value="30"></label></div><p id="desk-regime" class="dim"></p><div id="quant-rows"></div>
 <details class="source"><summary>Model, thresholds and limitations</summary><div class="method">
@@ -493,7 +579,24 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,portf
   if(!deskAt||Date.now()<deskAt||Date.now()-deskAt>6*60000){desk=null;return;}
   desk=shortlist(deepHour,deepFour,deepQuotes,costBps,analyze,technical,modelRules,Date.now(),quant,historical);
  }
+ function renderHolding(now){
+  const output=$('holding-output');
+  const fee=Number($('holding-fee').value)||80;
+  if(!deskAt||now<deskAt||now-deskAt>6*60000){
+   output.textContent=selected+' · Waiting for fresh four-hour candles.';
+   return;
+  }
+  const forecasts=[24,72].map(hours=>({hours,view:previewHolding(deepFour[selected]?.bars,deepFour.BTC?.bars,now,hours,fee)}));
+  output.innerHTML=forecasts.map(({hours,view})=>!view?
+   '<p>'+hours+'H · '+esc(selected)+' · Data unavailable.</p>':
+   '<p><strong>'+esc(selected)+' · '+hours+'H · '+view.side+'</strong> · '+signed(view.gross)+
+   ' underlying forecast · '+signed(view.longNet)+' long net / '+signed(view.shortNet)+' short net<br><small>'+
+   esc(view.reason)+' · Simulated entry '+fmt(view.entry*1000)+' · exit '+fmt(view.exit*1000)+'</small></p>'
+  ).join('');
+ }
+ $('holding-fee').onchange=()=>renderHolding(Date.now());
  function renderDesk(){
+  renderHolding(Date.now());
   const oldOpen=new Set([...$('quant-rows').querySelectorAll?.('details[open]')||[]].map(e=>e.dataset.quant));
   let wasStale=false;if(deskAt&&Date.now()-deskAt>6*60000){desk=null;wasStale=true;}else if(deskAt&&desk?.rows.some(r=>!currentClosed(deepHour[r.symbol]?.bars,60,Date.now())||!currentClosed(deepFour[r.symbol]?.bars,240,Date.now()))){desk=null;wasStale=true;}
   const ranks=desk?.rows||[], ready=ranks.filter(r=>r.ready), available=ranks.filter(r=>r.score!==null);
@@ -593,7 +696,7 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,portf
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)renderDesk();});
  render();reload();reloadDesk();setInterval(()=>{if(!document.hidden)render();},30000);setInterval(()=>{if(!document.hidden)reloadDesk();},300000);setInterval(()=>{if(!document.hidden&&!busy)reload(false);},90000);setInterval(()=>{if(!document.hidden&&!busy)reload();},600000);
 }
-const script='const forecast4h='+forecast4h.toString()+';const outlook='+outlook.toString()+';const validBar='+validBar.toString()+';const contiguous='+contiguous.toString()+';const currentClosed='+currentClosed.toString()+';('+frontend.toString()+')('+analyze.toString()+','+technical.toString()+','+quant.toString()+','+historical.toString()+','+shortlist.toString()+','+parseQuotes.toString()+','+portfolioRisk.toString()+','+JSON.stringify(modelRules)+','+JSON.stringify(assets)+');';
+const script='const holdingWeights='+JSON.stringify(holdingWeights)+';const holdingFeatures='+holdingFeatures.toString()+';const holdingNet='+holdingNet.toString()+';const previewHolding='+previewHolding.toString()+';const forecast4h='+forecast4h.toString()+';const outlook='+outlook.toString()+';const validBar='+validBar.toString()+';const contiguous='+contiguous.toString()+';const currentClosed='+currentClosed.toString()+';('+frontend.toString()+')('+analyze.toString()+','+technical.toString()+','+quant.toString()+','+historical.toString()+','+shortlist.toString()+','+parseQuotes.toString()+','+portfolioRisk.toString()+','+JSON.stringify(modelRules)+','+JSON.stringify(assets)+');';
 async function aiBrief(request,symbol,minutes,env){
  if(!env.OPENAI_API_KEY)return json({error:'AI not connected'},503);
  if(!request.headers.get('origin')||request.headers.get('origin')!==new URL(request.url).origin)return json({error:'Same-origin request required'},403);
@@ -608,7 +711,7 @@ async function aiBrief(request,symbol,minutes,env){
  const text=result.output?.flatMap(v=>v.content||[]).filter(p=>p.type==='output_text').map(p=>p.text).join('\n').trim();
  return text?json({text}):json({error:'No brief available'},503);
 }
-export { ridgeForecast4h, forecast4h, outlook, analyze, parseFeed, technical, quant, historical, shortlist, modelRules, validBar, contiguous, currentClosed, portfolioRisk };
+export { holdingFeatures, holdingNet, previewHolding, ridgeForecast4h, forecast4h, outlook, analyze, parseFeed, technical, quant, historical, shortlist, modelRules, validBar, contiguous, currentClosed, portfolioRisk };
 export default {async fetch(request,env={}){
  const u=new URL(request.url), p=u.pathname, symbol=u.searchParams.get('asset')||'BTC', minutes=Number(u.searchParams.get('frame')||60);
  const method=p==='/api/brief'?'POST':'GET';if(request.method!==method)return json({error:'Method not allowed'},405);

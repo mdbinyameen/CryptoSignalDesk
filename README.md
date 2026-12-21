@@ -5,6 +5,7 @@
 A crypto market research dashboard for eight USD spot pairs, with four-hour forecasts, Long / Short / Hold research signals, transaction-cost sensitivity and portfolio risk. The Android companion displays Kraken charts and technical signals.
 
 - [Open the dashboard](https://mdbinyameen.github.io/QuantSignalDesk/)
+- [Test 24-hour and 72-hour paper signals and review the Kraken replay](docs/HOLDING_PERIODS.md)
 - [View the multi-year backtest and reproduce it](docs/BACKTEST.md)
 - [Build the dashboard](crypto-signal-desk/dashboard/README.md)
 - [Download the Android APK from Actions](https://github.com/mdbinyameen/QuantSignalDesk/actions/workflows/verify-and-apk.yml)

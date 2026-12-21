@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import worker,{ridgeForecast4h,forecast4h,outlook,analyze,parseFeed,technical,quant,historical,shortlist,modelRules,contiguous,currentClosed,validBar,portfolioRisk} from './worker/index.js';
+import worker,{holdingNet,previewHolding,ridgeForecast4h,forecast4h,outlook,analyze,parseFeed,technical,quant,historical,shortlist,modelRules,contiguous,currentClosed,validBar,portfolioRisk} from './worker/index.js';
 const tx=Date.now(), minute=60, h=3600000;
 function fixture(delta){return Array.from({length:80},(_,i)=>{const a=100+Math.sin(i*2)*2+i*.012;return [(Math.floor(tx/h)-80+i)*3600,a,a+.3,a-.3,a,100];}).map((v,i)=>i!==79?v:[v[0],v[1],v[2]+delta,v[3],v[4]+delta,300]);}
 const rules={lookback:20,vol:1.5,rsiMax:89};
@@ -161,3 +161,19 @@ assert.equal(ridgeForecast4h(series,asOf+h),null);
 assert.equal(ridgeForecast4h(series.filter((_,i)=>i!==30),asOf),null);
 assert.ok(Math.abs(ridge.rmse**2*ridge.tests-priorRidge.rmse**2*priorRidge.tests-(priorRidge.mean-actual)**2)<1e-9);
 console.log('Ridge forecast timing, validation and empirical range passed.');
+
+
+const paperBars=fourBars.map(bar=>[...bar.slice(0,5),500000]);
+const startPaper=paperBars.at(-1)[0]+14400;
+const paper24=previewHolding(paperBars,paperBars,tx,24,80);
+const paper72=previewHolding(paperBars,paperBars,tx,72,80);
+assert.ok(paper24&&paper72);
+assert.equal(paper24.entry,startPaper+14400);
+assert.equal(paper24.exit-paper24.entry,24*3600);
+assert.equal(paper72.exit-paper72.entry,72*3600);
+assert.ok(holdingNet(1,-1,80,18)<holdingNet(1,-1,80,6));
+assert.ok(previewHolding(paperBars,paperBars,tx,72,38).longNet>paper72.longNet);
+assert.equal(previewHolding(paperBars,paperBars,tx+14400000,24,80),null);
+assert.equal(previewHolding(paperBars.toSpliced(-4,1),paperBars,tx,24,80),null);
+assert.match(element('holding-output').innerHTML,/72H/);
+console.log('Paper forecasts, holding periods, fees and stale/gap guards passed.');

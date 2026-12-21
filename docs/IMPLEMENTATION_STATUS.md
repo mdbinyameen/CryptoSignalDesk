@@ -7,3 +7,9 @@ The 4.75-year dataset yielded 24,192 matched held-out forecasts. The zero-return
 Verified with dashboard tests, worker build and validation, offline Pages build and syntax checks, Android standalone signal tests, and a full historical replay. This repository has no Python source or pytest suite.
 
 Ready for independent testing of a new model on a fresh holdout and venue-specific execution data.
+
+## 24-hour and 72-hour paper release
+
+Added a selectable Kraken fee tier and a browser paper-signal panel, shared model and fees, a repeatable replay, and the [longer holding-period study](HOLDING_PERIODS.md). Both horizons remain experimental. The October calendar was previously used for four-hour targets. Neither candidate cleared the 80 bp fee-tier gate.
+
+Verified the replay, dashboard regression suite, Worker build and validation, offline Pages build, bundle syntax and stale/gap checks. Ready for paper testing and independent forward validation.
