@@ -10,7 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.NumberFormat;
 
 final class Market {
- static final String DASHBOARD="https://mdbinyameen.github.io/QuantSignalDesk/";
  static final String[] COINS={"BTC","ETH","SOL","XRP","ADA","LINK","DOGE","AVAX"};
  static final String[] PAIRS={"XBTUSD","ETHUSD","SOLUSD","XRPUSD","ADAUSD","LINKUSD","DOGEUSD","AVAXUSD"};
  static final int[] FRAMES={15,60,240,1440};

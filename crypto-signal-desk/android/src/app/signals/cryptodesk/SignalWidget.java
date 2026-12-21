@@ -4,7 +4,6 @@ import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.*;
 import android.graphics.*;
-import android.net.Uri;
 import android.widget.RemoteViews;
 import java.text.SimpleDateFormat;
 import java.util.*;
@@ -43,15 +42,14 @@ public final class SignalWidget extends AppWidgetProvider {
   });
  }
  static void paintSettingsChange(Context c){int[] ids=ids(c);if(ids.length!=0){int coin=Market.coin(c),time=Market.frame(c);render(c,ids,coin,time,Market.cached(c,coin,time),null);c.sendBroadcast(refreshIntent(c));}}
- static Intent dashboard(){return new Intent(Intent.ACTION_VIEW,Uri.parse(Market.DASHBOARD));}
  private static void render(Context c,int[] ids,int coin,int frame,Market.Snapshot s,String error){
   if(ids.length==0)return;
   RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.widget);
   final int flags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
   v.setOnClickPendingIntent(R.id.refresh,PendingIntent.getBroadcast(c,1,refreshIntent(c),flags));
   v.setOnClickPendingIntent(R.id.settings,PendingIntent.getActivity(c,2,new Intent(c,MainActivity.class),flags));
-  v.setOnClickPendingIntent(R.id.body,PendingIntent.getActivity(c,3,dashboard(),flags));
-  v.setOnClickPendingIntent(R.id.pair,PendingIntent.getActivity(c,3,dashboard(),flags));
+  v.setOnClickPendingIntent(R.id.body,PendingIntent.getActivity(c,3,new Intent(c,ForecastActivity.class),flags));
+  v.setOnClickPendingIntent(R.id.pair,PendingIntent.getActivity(c,3,new Intent(c,ForecastActivity.class),flags));
   v.setTextViewText(R.id.pair,Market.COINS[coin]+" · "+Market.LABELS[frame]);
   long now=System.currentTimeMillis();
   if(s==null){

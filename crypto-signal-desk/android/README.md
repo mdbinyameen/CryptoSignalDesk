@@ -1,8 +1,10 @@
 # Quant Signal Desk for Android
 
-Personal Android 8.0+ app widget, not a Google Play release. Open the companion app and tap “Add to home screen,” or add “Quant Signal Desk” from your launcher's Widgets list. Use the gear to pick one of eight spot USD pairs and a 15-minute, 1-hour, 4-hour or daily timeframe. Tap the chart or ticker to open the existing private web dashboard. Android controls periodic refresh and the circular button refreshes on demand.
+Open the native Android 8.0+ app to view Kraken's 4H candlesticks and 24H/72H paper forecasts. The chart refreshes every minute while open. Tap a closed candle to inspect OHLC, or tap **Refresh chart** for a new quote. The latest displayed price comes from Kraken's unfinished candle, while forecasts use complete synchronized asset and BTC candles. The app displays stale prices with timestamps and suppresses forecasts if current data is missing.
 
-The widget reads Kraken public OHLC over HTTPS. It stores the last successful public response and your widget settings only on the device. It has no credentials, analytics, trades, ads, X feed or push alerts. The only Android permission is INTERNET. A chart match uses the fixed starter rules (20-bar breakout, EMA 20/50, volume ≥1.5× the 20-bar average, simple RSI), not custom web settings. The current price uses the unclosed bar; setup status and mini candles use closed bars only.
+Pick a Kraken taker-fee scenario to see modeled net long and short returns. The native and web forecast math use the same frozen model. Hold remains the dashboard action. The Android widget opens this native screen from its chart and opens widget settings from its gear.
+
+**Connect wallet and swap** opens the [official Uniswap swap interface](https://app.uniswap.org/swap) through Android. Connect a self-custody wallet there and select the network, tokens and amount yourself. The wallet handles authorization. Quant Signal Desk does not collect wallet credentials, create transactions or pass Kraken forecast values to Uniswap. The Android app needs only INTERNET permission.
 
 Build: JRE 17+, Eclipse ECJ 3.40, Android SDK platform 35 and build tools 35.0.0, OpenSSL and zip. See build.sh and its variables. A personal signing key lives in .signing by default; do not share it or add it to this archive. Build outputs and cache are not source.
 

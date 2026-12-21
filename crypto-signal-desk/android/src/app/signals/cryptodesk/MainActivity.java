@@ -21,7 +21,7 @@ public final class MainActivity extends Activity {
   text(root,"MARKET RESEARCH / SPOT USD",13,SignalWidget.MINT);
   text(root,"Quant Signal Desk",30,Color.WHITE);
   text(root,"Home-screen snapshot",19,Color.WHITE);
-  text(root,"Choose a coin and timeframe for the widget. Tap the candlesticks in the widget to open your private dashboard.",16,SignalWidget.TEXT);
+  text(root,"Choose a coin and timeframe for the widget. Tap the candlesticks in the widget to open the native forecast screen.",16,SignalWidget.TEXT);
   TextView cl=text(root,"Coin",15,SignalWidget.TEXT);
   Spinner coin=new Spinner(this);coin.setId(View.generateViewId());cl.setLabelFor(coin.getId());root.addView(coin,new LinearLayout.LayoutParams(-1,dp(48)));
   setItems(coin,Market.COINS,Market.coin(this));
@@ -37,9 +37,7 @@ public final class MainActivity extends Activity {
     if(m.isRequestPinAppWidgetSupported()&&m.requestPinAppWidget(new ComponentName(this,SignalWidget.class),null,null))status.setText("Confirm the widget in your launcher.");
     else status.setText("Touch and hold an empty spot on your home screen, tap Widgets, and choose Quant Signal Desk.");
   });
-  button(root,"Open full chart dashboard",()->{
-   try{startActivity(SignalWidget.dashboard());}catch(ActivityNotFoundException e){status.setText("No browser was found to open the dashboard.");}
-  });
+  button(root,"Back to forecasts",this::finish);
   text(root,"Prices come from Kraken. The widget uses fixed starter rules on closed candles; it does not copy edits you made in the web dashboard. Android controls automatic refresh timing. Tap ↻ to refresh on demand. No trade execution, X feed, or alerts in the widget.",14,SignalWidget.TEXT);
  }
  private void setItems(Spinner s,String[] values,int selection){

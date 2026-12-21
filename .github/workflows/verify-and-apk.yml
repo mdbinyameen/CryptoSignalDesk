@@ -43,8 +43,9 @@ jobs:
       - name: Verify signal math
         run: |
           mkdir -p build/signal-tests
-          javac -d build/signal-tests src/app/signals/cryptodesk/SignalMath.java test/SignalMathTest.java
+          javac -d build/signal-tests src/app/signals/cryptodesk/{SignalMath,PaperForecast}.java test/{SignalMathTest,PaperForecastTest}.java
           java -cp build/signal-tests app.signals.cryptodesk.SignalMathTest
+          java -cp build/signal-tests app.signals.cryptodesk.PaperForecastTest
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@v3
         with:

@@ -13,3 +13,7 @@ Ready for independent testing of a new model on a fresh holdout and venue-specif
 Added a selectable Kraken fee tier and a browser paper-signal panel, shared model and fees, a repeatable replay, and the [longer holding-period study](HOLDING_PERIODS.md). Both horizons remain experimental. The October calendar was previously used for four-hour targets. Neither candidate cleared the 80 bp fee-tier gate.
 
 Verified the replay, dashboard regression suite, Worker build and validation, offline Pages build, bundle syntax and stale/gap checks. Ready for paper testing and independent forward validation.
+
+## Native Android market screen
+
+The launcher and home-screen widget chart now open a native Android screen with Kraken candles, candle inspection, one-minute refresh, and both fee-adjusted paper forecasts. The wallet control hands off to Uniswap for self-custody connection and swap approval. Forecasting and charting stay in the Android app. Android forecast tests check numerical parity against the verified web model. No real swaps were submitted during testing.

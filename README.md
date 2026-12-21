@@ -2,7 +2,7 @@
 
 # Quant Signal Desk
 
-A crypto market research dashboard for eight USD spot pairs, with four-hour forecasts, Long / Short / Hold research signals, transaction-cost sensitivity and portfolio risk. The Android companion displays Kraken charts and technical signals.
+A crypto market research dashboard for eight USD spot pairs, with four-hour forecasts, Long / Short / Hold research signals, transaction-cost sensitivity and portfolio risk. The native Android app displays a live Kraken chart and paper forecasts, and offers a self-custody wallet handoff for swaps.
 
 - [Open the dashboard](https://mdbinyameen.github.io/QuantSignalDesk/)
 - [Test 24-hour and 72-hour paper signals and review the Kraken replay](docs/HOLDING_PERIODS.md)
