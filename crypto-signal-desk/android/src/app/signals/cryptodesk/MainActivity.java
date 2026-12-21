@@ -19,7 +19,7 @@ public final class MainActivity extends Activity {
   sc.setOnApplyWindowInsetsListener((v,insets)->{root.setPadding(dp(22)+insets.getSystemWindowInsetLeft(),dp(20)+insets.getSystemWindowInsetTop(),dp(22)+insets.getSystemWindowInsetRight(),dp(20)+insets.getSystemWindowInsetBottom());return insets;});
   sc.addView(root);setContentView(sc);
   text(root,"MARKET RESEARCH / SPOT USD",13,SignalWidget.MINT);
-  text(root,"Crypto Signal Desk",30,Color.WHITE);
+  text(root,"Quant Signal Desk",30,Color.WHITE);
   text(root,"Home-screen snapshot",19,Color.WHITE);
   text(root,"Choose a coin and timeframe for the widget. Tap the candlesticks in the widget to open your private dashboard.",16,SignalWidget.TEXT);
   TextView cl=text(root,"Coin",15,SignalWidget.TEXT);
@@ -35,7 +35,7 @@ public final class MainActivity extends Activity {
     save.run();
     AppWidgetManager m=AppWidgetManager.getInstance(this);
     if(m.isRequestPinAppWidgetSupported()&&m.requestPinAppWidget(new ComponentName(this,SignalWidget.class),null,null))status.setText("Confirm the widget in your launcher.");
-    else status.setText("Touch and hold an empty spot on your home screen, tap Widgets, and choose Crypto Signal Desk.");
+    else status.setText("Touch and hold an empty spot on your home screen, tap Widgets, and choose Quant Signal Desk.");
   });
   button(root,"Open full chart dashboard",()->{
    try{startActivity(SignalWidget.dashboard());}catch(ActivityNotFoundException e){status.setText("No browser was found to open the dashboard.");}

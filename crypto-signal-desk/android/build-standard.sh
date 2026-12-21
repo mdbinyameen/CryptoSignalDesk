@@ -27,9 +27,9 @@ cp "$work/base.apk" "$work/unaligned.apk"
 export APK_TEST_PASSWORD="$(openssl rand -hex 24)"
 keytool -genkeypair -keystore "$work/test.p12" -storetype PKCS12 \
   -storepass:env APK_TEST_PASSWORD -keypass:env APK_TEST_PASSWORD \
-  -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Crypto Signal Desk Test Build"
+  -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Quant Signal Desk Test Build"
 "$BT/apksigner" sign --ks "$work/test.p12" --ks-key-alias test \
-  --ks-pass env:APK_TEST_PASSWORD --out build/Crypto-Signal-Desk.apk "$work/aligned.apk"
-"$BT/apksigner" verify --verbose build/Crypto-Signal-Desk.apk
-"$BT/aapt2" dump badging build/Crypto-Signal-Desk.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|uses-permission:|launchable-activity:)'
-sha256sum build/Crypto-Signal-Desk.apk > build/Crypto-Signal-Desk.apk.sha256
+  --ks-pass env:APK_TEST_PASSWORD --out build/Quant-Signal-Desk.apk "$work/aligned.apk"
+"$BT/apksigner" verify --verbose build/Quant-Signal-Desk.apk
+"$BT/aapt2" dump badging build/Quant-Signal-Desk.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|uses-permission:|launchable-activity:)'
+sha256sum build/Quant-Signal-Desk.apk > build/Quant-Signal-Desk.apk.sha256

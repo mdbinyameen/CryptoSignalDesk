@@ -18,8 +18,8 @@ cp build/base.apk build/unaligned.apk
 (cd build/dex; zip -q -u ../unaligned.apk classes.dex)
 "$BT/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk
 if [[ ! -f "$SIGN_DIR/widget.p12" ]]; then
-  (umask 077; mkdir -p "$SIGN_DIR"; openssl rand -hex 24 > "$SIGN_DIR/password"; keytool -genkeypair -keystore "$SIGN_DIR/widget.p12" -storetype PKCS12 -storepass:file "$SIGN_DIR/password" -alias cryptodesk -keyalg RSA -keysize 2048 -validity 7300 -dname "CN=Crypto Signal Desk Personal Build")
+  (umask 077; mkdir -p "$SIGN_DIR"; openssl rand -hex 24 > "$SIGN_DIR/password"; keytool -genkeypair -keystore "$SIGN_DIR/widget.p12" -storetype PKCS12 -storepass:file "$SIGN_DIR/password" -alias cryptodesk -keyalg RSA -keysize 2048 -validity 7300 -dname "CN=Quant Signal Desk Personal Build")
 fi
-"$BT/apksigner" sign --ks "$SIGN_DIR/widget.p12" --ks-pass "file:$SIGN_DIR/password" --out build/Crypto-Signal-Desk.apk build/aligned.apk
-"$BT/apksigner" verify --verbose build/Crypto-Signal-Desk.apk
-"$BT/aapt2" dump badging build/Crypto-Signal-Desk.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|uses-permission:|launchable-activity:)'
+"$BT/apksigner" sign --ks "$SIGN_DIR/widget.p12" --ks-pass "file:$SIGN_DIR/password" --out build/Quant-Signal-Desk.apk build/aligned.apk
+"$BT/apksigner" verify --verbose build/Quant-Signal-Desk.apk
+"$BT/aapt2" dump badging build/Quant-Signal-Desk.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|uses-permission:|launchable-activity:)'

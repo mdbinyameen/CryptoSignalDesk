@@ -1,4 +1,4 @@
 <resources>
- <string name="app_name">Crypto Signal Desk</string>
+ <string name="app_name">Quant Signal Desk</string>
  <string name="widget_desc">Kraken price, candlestick snapshot and chart setup status.</string>
 </resources>

@@ -1,4 +1,4 @@
-# Crypto Signal Desk
+# Quant Signal Desk
 
 A private, research-only crypto dashboard and a native Android home-screen companion. Neither product connects to an exchange account or places orders.
 

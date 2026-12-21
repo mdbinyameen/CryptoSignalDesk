@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import worker,{forecast4h,outlook,analyze,parseFeed,technical,quant,historical,shortlist,modelRules,contiguous,currentClosed,validBar,portfolioRisk} from './worker/index.js';
+import worker,{ridgeForecast4h,forecast4h,outlook,analyze,parseFeed,technical,quant,historical,shortlist,modelRules,contiguous,currentClosed,validBar,portfolioRisk} from './worker/index.js';
 const tx=Date.now(), minute=60, h=3600000;
 function fixture(delta){return Array.from({length:80},(_,i)=>{const a=100+Math.sin(i*2)*2+i*.012;return [(Math.floor(tx/h)-80+i)*3600,a,a+.3,a-.3,a,100];}).map((v,i)=>i!==79?v:[v[0],v[1],v[2]+delta,v[3],v[4]+delta,300]);}
 const rules={lookback:20,vol:1.5,rsiMax:89};
@@ -8,7 +8,7 @@ assert.equal(analyze({bars:fixture(4)},rules,minute,tx+h*3).eligible,false);
 assert.equal(analyze({bars:fixture(0)},rules,minute,tx).eligible,false);
 const sample='<item><title><![CDATA[BTC &amp; ETH]]></title><link>https://example.com/1</link><pubDate>Sat, 19 Dec 2026 11:47:00 GMT</pubDate></item>';
 assert.equal(parseFeed(sample,'Test')[0].title,'BTC & ETH');
-let r=await worker.fetch(new Request('https://site.test/'));assert.equal(r.status,200);assert.match(await r.text(),/Crypto Signal Desk/);
+let r=await worker.fetch(new Request('https://site.test/'));assert.equal(r.status,200);assert.match(await r.text(),/Quant Signal Desk/);
 r=await worker.fetch(new Request('https://site.test/app.js'));new Function(await r.text());
 r=await worker.fetch(new Request('https://site.test/api/x?asset=BTC'));assert.deepEqual(await r.json(),{status:'not_connected'});
 r=await worker.fetch(new Request('https://site.test/api/market?frame=7'));assert.equal(r.status,400);
@@ -150,3 +150,14 @@ assert.equal(outlook({...prediction,up:.51},30,true,1).side,'Hold');
 assert.match(element('outlook-summary').textContent,/Long — none · Short — none · Hold — BTC/);
 assert.match(element('selected-outlook').textContent,/BTC · Hold/);
 console.log('4H forecasts, walk-forward timing, market guards and directional summary passed.');
+
+
+const ridge=ridgeForecast4h(series,asOf);
+const priorRidge=ridgeForecast4h(series.slice(0,-4),asOf-4*h);
+assert.ok(ridge.rmse<ridge.baseRmse);
+assert.ok(ridge.up>=0&&ridge.up<=1&&ridge.low<=ridge.high);
+assert.equal(ridge.end*1000,asOf+4*h);
+assert.equal(ridgeForecast4h(series,asOf+h),null);
+assert.equal(ridgeForecast4h(series.filter((_,i)=>i!==30),asOf),null);
+assert.ok(Math.abs(ridge.rmse**2*ridge.tests-priorRidge.rmse**2*priorRidge.tests-(priorRidge.mean-actual)**2)<1e-9);
+console.log('Ridge forecast timing, validation and empirical range passed.');

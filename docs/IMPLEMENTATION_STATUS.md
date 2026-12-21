@@ -1,9 +1,9 @@
-# Four-hour dashboard outlook
+# Multi-year backtest and Quant Signal Desk rebrand
 
-The dashboard worker, browser summary, regression tests and README files now cover an experimental close-to-close forecast, walk-forward comparison and Long, Short or Hold views. The original rank and Android widget are unchanged.
+The dashboard now publishes a historical evidence gate and links to the long and short replay. The research directory contains the repeatable Coinbase downloader and walk-forward replay. The dashboard, Android display name and icon, APK artifact, READMEs and GitHub project use the Quant Signal Desk brand. The Android package ID stays compatible with existing installs signed by the same key.
 
-Verified with npm test, worker build and validation, offline Pages build, browser bundle syntax check and the standalone Android SignalMath test. This repository has no Python source or pytest suite.
+The 4.75-year dataset yielded 24,192 matched held-out forecasts. The zero-return benchmark beat both fitted models in RMSE. Both modeled sides had negative mean returns at 30 bp, so the dashboard stays at Hold. See the [backtest](BACKTEST.md) for cost sensitivity, coverage and venue limitations.
 
-A public Kraken sample on 2026-12-21 at 00:58 UTC produced 128 walk-forward errors per pair and eight Hold views at 30 bp. Six pairs failed the forecast error comparison. This is a point-in-time check. It provides no independent evidence of trading profitability.
+Verified with dashboard tests, worker build and validation, offline Pages build and syntax checks, Android standalone signal tests, and a full historical replay. This repository has no Python source or pytest suite.
 
-Ready for independent evaluation on longer archived market history. No execution or account integration.
+Ready for independent testing of a new model on a fresh holdout and venue-specific execution data.

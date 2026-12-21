@@ -1,5 +1,5 @@
 {
-  "name": "crypto-signal-desk",
+  "name": "quant-signal-desk",
   "private": true,
   "type": "module",
   "scripts": {

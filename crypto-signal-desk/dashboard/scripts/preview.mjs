@@ -7,4 +7,4 @@ createServer(async (request,response)=>{
   response.writeHead(r.status,Object.fromEntries(r.headers));
   response.end(Buffer.from(await r.arrayBuffer()));
  }catch{response.writeHead(500);response.end('Preview request failed');}
-}).listen(port,'0.0.0.0',()=>console.log('Crypto Signal Desk preview listening on '+port));
+}).listen(port,'0.0.0.0',()=>console.log('Quant Signal Desk preview listening on '+port));

@@ -55,9 +55,9 @@ jobs:
         run: bash build-standard.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Crypto-Signal-Desk-APK
+          name: Quant-Signal-Desk-APK
           path: |
-            crypto-signal-desk/android/build/Crypto-Signal-Desk.apk
-            crypto-signal-desk/android/build/Crypto-Signal-Desk.apk.sha256
+            crypto-signal-desk/android/build/Quant-Signal-Desk.apk
+            crypto-signal-desk/android/build/Quant-Signal-Desk.apk.sha256
           if-no-files-found: error
           retention-days: 14

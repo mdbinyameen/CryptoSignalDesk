@@ -1,10 +1,12 @@
-# CryptoSignalDesk
+<img src="docs/quant-signal-desk.svg" width="48" height="48" alt="Quant Signal Desk icon">
 
-Research-only Kraken spot-USD watchlist, quantitative risk comparison and Android home-screen companion.
+# Quant Signal Desk
 
-- [Open the browser dashboard](https://mdbinyameen.github.io/CryptoSignalDesk/)
-- [Download the Android build from Actions](https://github.com/mdbinyameen/CryptoSignalDesk/actions/workflows/verify-and-apk.yml)
-- [Dashboard setup, model methodology and tests](crypto-signal-desk/dashboard/README.md)
-- [Android companion build and scope](crypto-signal-desk/android/README.md)
+A crypto market research dashboard for eight USD spot pairs, with four-hour forecasts, Long / Short / Hold research signals, transaction-cost sensitivity and portfolio risk. The Android companion displays Kraken charts and technical signals.
 
-The dashboard shows experimental four-hour Long, Short and Hold outlooks separately from heuristic scores. Hold means no new position. Short indicates a bearish view only. The historical replay covers the starter rule, not the entire ranking model; it has not been independently validated. The application does not place orders or access exchange accounts.
+- [Open the dashboard](https://mdbinyameen.github.io/QuantSignalDesk/)
+- [View the multi-year backtest and reproduce it](docs/BACKTEST.md)
+- [Build the dashboard](crypto-signal-desk/dashboard/README.md)
+- [Download the Android APK from Actions](https://github.com/mdbinyameen/QuantSignalDesk/actions/workflows/verify-and-apk.yml)
+
+Live data comes from Kraken. Historical validation uses Coinbase USD spot candles. Hold means no new position, and Short indicates a bearish view. The live action stays at Hold while the tested models lack an after-cost edge. The software has no account access or order execution.

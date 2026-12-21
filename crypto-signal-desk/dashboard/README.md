@@ -1,4 +1,4 @@
-# Crypto Signal Desk — quantitative research dashboard
+# Quant Signal Desk — quantitative research dashboard
 
 A read-only spot-USD research terminal for eight Kraken pairs. It does not connect to exchange accounts, execute orders, estimate a probability of profit, or manage a real portfolio.
 
@@ -21,13 +21,15 @@ Optional host secrets: `X_BEARER_TOKEN` and `OPENAI_API_KEY`. Both can incur cos
 
 ## Browser edition on GitHub Pages
 
-[Open the public browser dashboard](https://mdbinyameen.github.io/CryptoSignalDesk/). GitHub Actions publishes the static version on changes to the dashboard and refreshes the public market-data snapshots twice per hour (scheduled runs can be delayed). The browser first requests public Kraken market data, otherwise it reads the last deployed snapshot. The original observation timestamp and closed-candle freshness checks remain enforced; a fallback snapshot may not qualify for a current score or signal. Private AI and X endpoints are disabled. Headline context is collected during the scheduled build and stays separate from the score.
+[Open the public browser dashboard](https://mdbinyameen.github.io/QuantSignalDesk/). GitHub Actions publishes the static version on changes to the dashboard and refreshes the public market-data snapshots twice per hour (scheduled runs can be delayed). The browser first requests public Kraken market data, otherwise it reads the last deployed snapshot. The original observation timestamp and closed-candle freshness checks remain enforced; a fallback snapshot may not qualify for a current score or signal. Private AI and X endpoints are disabled. Headline context is collected during the scheduled build and stays separate from the score.
 
 Build the browser edition locally with `node scripts/build-pages.mjs --offline` to create `dist/pages` without fetching market data, or omit `--offline` to include current public snapshots. Serve the directory through HTTP rather than opening the file directly. The offline build contains no invented market data.
 
 ## Four-hour directional outlook
 
-Select a coin for its reason and expand its ranked row for the evidence. The horizon starts at the last completed hourly close, so some of the four hours may already have elapsed. The target is the percentage change between closes before costs. It does not use the displayed live price as an entry.
+The [multi-year study](../../docs/BACKTEST.md) reports out-of-sample forecast error and simulated long and short trades by cost assumption.
+
+The live action stays at Hold because the holdout failed the zero-return benchmark and the after-cost test. The expandable rows still show experimental signals for research. Select a coin for its reason and expand its ranked row for the evidence. The horizon starts at the last completed hourly close, so some of the four hours may already have elapsed. The target is the percentage change between closes before costs. It does not use the displayed live price as an entry.
 
 - Work backwards from the latest completed hour in four-hour blocks. Group each outcome by whether the preceding four-hour return was positive or nonpositive. Blend the matching mean and fraction of positive outcomes with their pooled equivalents using 20 pooled observations as prior weight. P10 and P90 are raw matching sample percentiles. They carry no coverage guarantee.
 - Start [walk-forward evaluation](https://otexts.com/fpp3/tscv.html) after 50 outcomes. Predict each subsequent block before adding it. Compare root mean squared error in percentage points against the expanding historical mean. Require 30 evaluated blocks and 20 current matches. The test measures gross return error only. It does not validate the probability, the decision filters or trading profit.
