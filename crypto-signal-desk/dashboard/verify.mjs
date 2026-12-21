@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import worker,{analyze,parseFeed,technical,quant,historical,shortlist,modelRules,contiguous,currentClosed,validBar,portfolioRisk} from './worker/index.js';
+import worker,{forecast4h,outlook,analyze,parseFeed,technical,quant,historical,shortlist,modelRules,contiguous,currentClosed,validBar,portfolioRisk} from './worker/index.js';
 const tx=Date.now(), minute=60, h=3600000;
 function fixture(delta){return Array.from({length:80},(_,i)=>{const a=100+Math.sin(i*2)*2+i*.012;return [(Math.floor(tx/h)-80+i)*3600,a,a+.3,a-.3,a,100];}).map((v,i)=>i!==79?v:[v[0],v[1],v[2]+delta,v[3],v[4]+delta,300]);}
 const rules={lookback:20,vol:1.5,rsiMax:89};
@@ -119,3 +119,34 @@ assert.equal(portfolioRisk({BTC:qb},qb,portfolioNow+3600000),null);
 assert.equal(portfolioRisk({BTC:qb,ETH:qb.filter((_,i)=>i!==250)},qb,portfolioNow),null);
 assert.match(element('portfolio-risk').innerHTML,/Hypothetical equal-weight exposure/);
 console.log('Synchronized equal-weight portfolio volatility, BTC beta stress, covariance risk contributions and missing-data guard: passed.');
+
+const series=Array.from({length:409},(_,i)=>{
+ const price=100+Math.floor(i/4)%2*2;
+ return [i*3600,price,price,price,price,1];
+});
+const asOf=series.length*h;
+const prediction=forecast4h(series,asOf);
+assert.equal(prediction.tests,51);
+assert.equal(prediction.matches,50);
+assert.equal(prediction.end*1000,asOf+4*h);
+assert.ok(Math.abs(prediction.low-2)<1e-10);
+assert.equal(prediction.high,prediction.low);
+assert.ok(prediction.rmse<prediction.baseRmse && prediction.up>.8);
+assert.equal(forecast4h(series,asOf+h),null);
+assert.equal(forecast4h(series,asOf-h),null);
+assert.equal(forecast4h(series.slice(100),asOf),null);
+assert.equal(forecast4h(series.filter((_,i)=>i!==30),asOf),null);
+// Reconstruct the last squared error from the forecast made four hours earlier.
+const previous=forecast4h(series.slice(0,-4),asOf-4*h);
+const actual=100*(series.at(-1)[4]/series.at(-5)[4]-1);
+assert.ok(Math.abs(prediction.rmse**2*prediction.tests-previous.rmse**2*previous.tests-(previous.mean-actual)**2)<1e-9);
+assert.equal(outlook(prediction,30,true,1).side,'Long');
+assert.equal(outlook({...prediction,mean:-1,up:.3},30,true,-1).side,'Short');
+assert.equal(outlook(prediction,30,true,-1).side,'Hold');
+assert.equal(outlook(prediction,30,false,1).side,'Hold');
+assert.equal(outlook({...prediction,mean:.3},30,true,1).side,'Hold');
+assert.equal(outlook({...prediction,rmse:prediction.baseRmse},30,true,1).side,'Hold');
+assert.equal(outlook({...prediction,up:.51},30,true,1).side,'Hold');
+assert.match(element('outlook-summary').textContent,/Long — none · Short — none · Hold — BTC/);
+assert.match(element('selected-outlook').textContent,/BTC · Hold/);
+console.log('4H forecasts, walk-forward timing, market guards and directional summary passed.');

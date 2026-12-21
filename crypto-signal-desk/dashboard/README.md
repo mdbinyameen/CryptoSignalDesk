@@ -25,6 +25,16 @@ Optional host secrets: `X_BEARER_TOKEN` and `OPENAI_API_KEY`. Both can incur cos
 
 Build the browser edition locally with `node scripts/build-pages.mjs --offline` to create `dist/pages` without fetching market data, or omit `--offline` to include current public snapshots. Serve the directory through HTTP rather than opening the file directly. The offline build contains no invented market data.
 
+## Four-hour directional outlook
+
+Select a coin for its reason and expand its ranked row for the evidence. The horizon starts at the last completed hourly close, so some of the four hours may already have elapsed. The target is the percentage change between closes before costs. It does not use the displayed live price as an entry.
+
+- Work backwards from the latest completed hour in four-hour blocks. Group each outcome by whether the preceding four-hour return was positive or nonpositive. Blend the matching mean and fraction of positive outcomes with their pooled equivalents using 20 pooled observations as prior weight. P10 and P90 are raw matching sample percentiles. They carry no coverage guarantee.
+- Start [walk-forward evaluation](https://otexts.com/fpp3/tscv.html) after 50 outcomes. Predict each subsequent block before adding it. Compare root mean squared error in percentage points against the expanding historical mean. Require 30 evaluated blocks and 20 current matches. The test measures gross return error only. It does not validate the probability, the decision filters or trading profit.
+- Long requires positive expected return and at least 55% estimated chance of a rise. Short requires negative expected return and at most 45% chance of a rise. Both require strictly lower error than the baseline and an absolute expected move greater than the round-trip cost scenario (default 30 bp).
+- The close, EMA20 and EMA50 must be ordered in the indicated direction on both 1H and 4H. BTC must be above its 4H EMA50 for Long or at/below for Short. Require a valid score, turnover of at least $1m, spread within both 30 bp and the cost scenario, and hourly ATR of 0.1–3.5%. The separate breakout screen can disagree.
+- Otherwise Hold means abstain from new positions. The dashboard has no knowledge of existing holdings. Short is a bearish research label only. Borrow availability, funding, margin and liquidation are unmodeled. All thresholds are experimental. Less than a month of hourly history cannot establish durable predictive skill.
+
 ## Model and evidence
 
 - **Data admission:** strict positive-price OHLC, nonnegative volume, finite values, ordered and contiguous UTC bar opens. Kraken's final bar is display-only. A current signal must use the most recently completed candle; a missing candle, duplicate timestamp or malformed series fails closed. An asset can be unavailable rather than showing a fabricated value.

@@ -165,6 +165,46 @@ function historical(bars,costBps,check,ruleSet,benchmark=[]){
   excess:avg(excess),excessN:excess.length,excessCi,compound:n?100*(equity-1):null,exitDrawdown:n?100*drawdown:null,
   worst:n?Math.min(...moves):null,mae:n?Math.min(...excursions):null,from:bars[warmup-1]?.[0]??null,to:bars.at(-1)?.[0]??null};
 }
+// Four-hour blocks end at the latest completed hourly close. Score each
+// outcome before admitting it to either the conditional or pooled sample.
+function forecast4h(bars,now){
+ if(!contiguous(bars,60)||!currentClosed(bars,60,now)||bars.length<325)return null;
+ const all=[],groups=[[],[]];
+ let squared=0,baseline=0,tests=0;
+ const mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
+ const estimate=group=>(group.reduce((a,b)=>a+b,0)+20*mean(all))/(group.length+20);
+ const groupAt=i=>groups[Number(bars[i][4]>bars[i-4][4])];
+ const last=bars.length-1;
+ for(let i=4+last%4;i<last;i+=4){
+  const group=groupAt(i), move=100*(bars[i+4][4]/bars[i][4]-1);
+  if(all.length>=50){
+   squared+=(estimate(group)-move)**2;
+   baseline+=(mean(all)-move)**2;
+   tests++;
+  }
+  group.push(move);
+  all.push(move);
+ }
+ const group=groupAt(last);
+ if(group.length<20||!Number.isFinite(squared+baseline))return null;
+ const ordered=group.slice().sort((a,b)=>a-b);
+ const quantile=p=>ordered[Math.ceil(p*ordered.length)-1];
+ const up=values=>values.filter(v=>v>0).length/values.length;
+ return {end:bars[last][0]+5*3600,mean:estimate(group),up:(group.length*up(group)+20*up(all))/(group.length+20),
+  low:quantile(.1),high:quantile(.9),matches:group.length,tests,
+  rmse:Math.sqrt(squared/tests),baseRmse:Math.sqrt(baseline/tests)};
+}
+function outlook(f,costBps,marketOk,trend){
+ const hold=reason=>({side:'Hold',reason});
+ if(!f)return hold('Insufficient comparable history');
+ if(!marketOk)return hold('Quote, liquidity, cost or risk check failed');
+ if(!(f.rmse<f.baseRmse))return hold('Forecast did not beat the historical mean');
+ if(!(Math.abs(f.mean)>costBps/100))return hold('Expected move does not cover costs');
+ const bullish=f.mean>0;
+ if(bullish?f.up<.55:f.up>.45)return hold('Weak directional evidence');
+ if(trend!==(bullish?1:-1))return hold('1H, 4H or BTC trend disagrees');
+ return {side:bullish?'Long':'Short',reason:'Trend agrees and expected move exceeds costs'};
+}
 function shortlist(hour,four,quotes,costBps,check,ta,ruleSet,now,riskFn=quant,historyFn=historical){
  const bm=hour.BTC?.bars||[], b4=four.BTC?.bars||[], benchmark=b4.length>=65?ta(b4,240):null;
  const fresh=(bars,m)=>bars.length>=159&&contiguous(bars,m)&&currentClosed(bars,m,now);
@@ -191,7 +231,12 @@ function shortlist(hour,four,quotes,costBps,check,ta,ruleSet,now,riskFn=quant,hi
   ];
   const parts={trend:(up1?12:0)+(up4?18:0),momentum:(rsi>=50&&rsi<=72?10:0)+(fast.hist.at(-1)>0?10:0)+(a.volume>=1.5?5:0),liquidity:qc?Math.round(12*clamp((Math.log10(qc.turnover)-5)/3,0,1)+8*clamp(1-qc.spread/30,0,1)):0,risk:s.es!==null?Math.round(8*clamp(1-s.es/4,0,1)+7*clamp(1-atr/4,0,1)):0,relative:s.rel!==null?Math.round(clamp(5+s.rel*2,0,10)):0};
   const score=qc&&currentClosed(bm,60,now)&&s.n===240&&s.pairN===240&&s.es!==null&&s.rel!==null?Object.values(parts).reduce((j,k)=>j+k,0):null;
-  rows.push({symbol,price:h.price,a,q:qc,stats:s,hist,parts,score,up1,up4,rsi,atr,gates,ready:gates.every(g=>g.ok)&&score!==null});
+  const forecast=forecast4h(bar,now);
+  const falling=(bars,t)=>bars.at(-1)[4]<t.e20.at(-1)&&t.e20.at(-1)<t.e50.at(-1);
+  const trend=riskOn&&up1&&up4?1:riskOn===false&&falling(bar,fast)&&falling(slow,lt)?-1:0;
+  const marketOk=score!==null&&qc.turnover>=1e6&&qc.spread<=30&&costBps>=qc.spread&&atr>=.1&&atr<=3.5;
+  const view=outlook(forecast,costBps,marketOk,trend);
+  rows.push({symbol,forecast,view,price:h.price,a,q:qc,stats:s,hist,parts,score,up1,up4,rsi,atr,gates,ready:gates.every(g=>g.ok)&&score!==null});
  }
  rows.sort((a,b)=>Number(b.ready)-Number(a.ready)||(b.score??-1)-(a.score??-1)||a.symbol.localeCompare(b.symbol));
  return {rows,riskOn};
@@ -216,9 +261,13 @@ async function quotes(){
 const htmlHead=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0c131c"><title>Crypto Signal Desk</title><style>
 :root{color-scheme:dark;--bg:#0c131c;--panel:#131f2d;--border:#283b4e;--text:#edf5ff;--dim:#a9bdcc;--cyan:#67ead3;--amber:#ffce89;--red:#ffb5b5;font:16px system-ui}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}main{max-width:1160px;margin:auto;padding:32px 24px 65px}h1{font-size:clamp(2rem,5vw,3.3rem);letter-spacing:-.05em;margin:.12em 0}h2{font-size:1.1rem;margin:.15rem 0 .6rem}.mast{display:flex;align-items:end;justify-content:space-between;gap:20px;padding-bottom:25px}.eyebrow{color:var(--cyan);text-transform:uppercase;letter-spacing:.15em;font-size:.79rem;font-weight:750}p{margin:.35rem 0 .65rem;line-height:1.5}.dim,small{color:var(--dim)}small{font-size:.86rem}.bar,.panel{border:1px solid var(--border);background:var(--panel);border-radius:17px;padding:18px}.bar{display:flex;gap:14px;align-items:end;flex-wrap:wrap;margin-bottom:15px}label{display:grid;gap:6px;font-size:.88rem;color:var(--dim)}button,select,input{border:1px solid var(--border);background:#0d1723;color:var(--text);border-radius:9px;font:inherit;min-height:42px;padding:7px 11px}button{cursor:pointer}button[disabled]{opacity:.55;cursor:not-allowed}button[aria-pressed=true],button.primary{background:var(--cyan);color:#09241f;font-weight:700}a{color:var(--cyan);text-underline-offset:4px}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:15px}.stack{display:grid;gap:15px;align-content:start}.tickers{display:flex;gap:7px;flex-wrap:wrap}.asset-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:10px 0}.big{font-size:2.05rem;font-weight:700;letter-spacing:-.045em}.badge{display:inline-block;border-radius:99px;padding:5px 9px;background:#24374b;font-size:.84rem}.good{color:var(--cyan)}.warn{color:var(--amber)}.neg{color:var(--red)}.chart{width:100%;height:auto;display:block;background:#0d1722;border-radius:12px;margin:10px 0}.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}.fact{background:#0c1723;border-radius:9px;padding:9px;font-variant-numeric:tabular-nums}.fact small{display:block}.list{list-style:none;margin:0;padding:0}.list li{border-top:1px solid var(--border);padding:10px 0;line-height:1.4}.list li:first-child{border-top:0}.filter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.filter input{width:100%}summary{cursor:pointer;font-weight:700}details[open] summary{margin-bottom:12px}.source{border-top:1px solid var(--border);padding:12px 0 0;margin-top:14px}.scan{display:grid;gap:6px}.scan button{text-align:left;display:flex;justify-content:space-between;gap:12px}.scan button small{text-align:right}.footer{margin-top:15px}.checks p{margin:5px 0}.live{color:var(--dim);font-size:.9rem}.toast{min-height:1.4rem}.aiout{white-space:pre-wrap;font-size:.93rem}.xrow{display:flex;flex-wrap:wrap;gap:12px}.xrow a{font-size:.9rem}@media(max-width:730px){main{padding:22px 14px}.grid{grid-template-columns:1fr}.mast{align-items:start;flex-direction:column;gap:4px}.panel,.bar{padding:14px}.bar{gap:10px}.facts{grid-template-columns:repeat(2,1fr)}}
 .chart-controls{display:flex;gap:14px;flex-wrap:wrap;align-items:end;margin-top:12px}.chart-controls fieldset{display:flex;gap:10px;flex-wrap:wrap;margin:0;min-width:0;padding:4px 9px 6px;border:1px solid var(--border);border-radius:10px}.chart-controls legend{font-size:.82rem;color:var(--dim);padding:0 4px}.chart-controls fieldset label{display:flex;gap:4px;align-items:center;min-height:32px;white-space:nowrap}.chart-controls fieldset input{accent-color:var(--cyan);min-height:0;width:17px;height:17px;margin:0}.ohlc{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:.85rem;font-variant-numeric:tabular-nums;margin:10px 0;min-height:24px}.ohlc span{color:var(--dim)}.ohlc strong{color:var(--text)}.ohlc .warn{color:var(--amber)}#chart svg{touch-action:pan-y}.chart text,.mini text{font-family:system-ui;fill:var(--dim);font-variant-numeric:tabular-nums}.chart [data-marker]{pointer-events:none}.mini{width:100%;height:auto;background:#0d1722;border-radius:9px;display:block}.subtech{margin:15px 0 0}.subtech h3{font-size:.94rem;margin:.4rem 0}.subtech .facts{margin:7px 0 9px}.indicator-note{font-size:.88rem;color:var(--dim);margin:.3rem 0}.fact strong{font-size:.93rem}.fact small{font-size:.82rem}#inspect{padding:0;min-height:24px;width:100%;accent-color:var(--cyan)}#inspect-label{margin-bottom:8px}#inspect-label[hidden]{display:none}@media(max-width:520px){.chart-controls{gap:8px}.chart-controls fieldset{gap:7px}.chart-controls fieldset label{font-size:.78rem}.chart-controls select{min-height:36px}.chart text{font-size:16px}.ohlc{gap:3px 8px}}.portfolio{margin-bottom:16px}.portfolio-head{display:flex;gap:14px;justify-content:space-between;align-items:center;flex-wrap:wrap}.portfolio-head h2{font-size:1.35rem;margin-top:.32rem}.portfolio-head input{width:11rem}.compare-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.compare-chart{text-align:left;padding:10px;background:#0d1723;min-width:0}.compare-chart small{display:block}.compare-chart svg{width:100%;height:auto;display:block;margin:.25rem 0}.quant-row{margin:8px 0;background:#0c1723;border:1px solid var(--border);border-radius:11px;padding:10px}.quant-row summary{list-style-position:inside;padding:4px}.quant-table{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:.6rem 0}.quant-table .fact{background:#142537}.gate-list{font-size:.88rem;line-height:1.45;margin:5px 0;padding-left:23px}.method{max-width:81ch}.quant-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}.quant-other{font-size:.89rem;color:var(--dim)}.badge-tight{padding:3px 7px;margin-left:5px}@media(max-width:760px){.compare-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.quant-table{grid-template-columns:repeat(2,minmax(0,1fr))}}</style></head><body><main><header class="mast"><div><div class="eyebrow">Market research / spot USD</div><h1>Crypto Signal Desk</h1><p class="dim">Chart setups, headlines and social activity, kept separate so you can see what actually supports a setup.</p></div><div id="status" class="live" role="status">Connecting to Kraken…</div></header><div class="bar"><label>Timeframe<select id="frame"><option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option></select></label><div><small>Watchlist</small><div id="tickers" class="tickers"></div></div><button id="refresh" class="primary">Refresh</button></div>
+<section class="panel portfolio"><div class="eyebrow">Directional research · last closed hour + 4H</div>
+<h2>Long, Short or Hold</h2><p id="outlook-summary" role="status"></p><p id="selected-outlook"></p>
+<p class="dim">Hold means no new position. Short means bearish only. Spot data cannot confirm borrowing, funding or execution. Expand a ranked asset for evidence. These experimental views are independent of the breakout screen.</p></section>
 <section class="panel portfolio" aria-labelledby="comparison-title"><div class="portfolio-head"><div><div class="eyebrow">Portfolio research</div><h2 id="comparison-title">Compare your watchlist</h2><p class="dim">Pick up to four coins and compare candlesticks on the selected timeframe. Tap a chart for the full technical view.</p></div><button id="use-shortlist" type="button" disabled>Load top 3 to compare</button></div><div id="compare-choices" class="tickers"></div><p id="compare-status" class="live" aria-live="polite"></p><div id="compare-grid" class="compare-grid"></div><p id="concentration" class="dim">Correlation requires matching closed 1H returns.</p><div id="portfolio-risk" class="source" aria-live="polite"></div></section>
 <section class="panel portfolio" aria-labelledby="portfolio-title"><div class="portfolio-head"><div><div class="eyebrow">Quantitative screen · spot only</div><h2 id="portfolio-title">Ranked research watchlist</h2><p id="desk-status" class="dim" role="status">Loading 1H and 4H candles and Kraken quotes…</p></div><label>Round-trip cost scenario (bp)<input id="desk-cost" type="number" min="0" max="200" step="5" value="30"></label></div><p id="desk-regime" class="dim"></p><div id="quant-rows"></div>
 <details class="source"><summary>Model, thresholds and limitations</summary><div class="method">
+<p><strong>4H outlook</strong> groups non-overlapping four-hour returns by whether the prior four hours rose. Mean return and up frequency blend matching outcomes with 20 observations weighted at the pooled average. Percentiles describe past matches. Long and Short require lower walk-forward error than the pooled mean, a move beyond costs, at least 55% up or at most 45% up respectively, aligned trends, BTC regime and market checks. No independent validation.</p>
 <p><strong>Rank out of 100:</strong> trend alignment 30, momentum 25, liquidity 20, downside risk 15, relative strength 10. A numerical rank requires a current quote and 240 contiguous hourly returns aligned to BTC. Current screen passes are displayed first, then descending score. Ranking is a research priority, not a probability of profit.</p>
 <p><strong>Trend/momentum:</strong> 1H and 4H closing price above EMA20 above EMA50; 1H Wilder RSI between 50 and 72, positive MACD histogram and volume ≥1.5× its trailing mean. Relative strength is the coin’s return minus BTC’s over the same 24 hours. BTC regime is its 4H close versus EMA50.</p>
 <p><strong>Execution/risk:</strong> Kraken 24H quote turnover uses base volume × VWAP; spread is (ask − bid) / midpoint. Annualized volatility uses up to 240 hourly log returns × √8,760 under a stationarity assumption. Hourly 95% expected shortfall is the mean loss in the worst 5% of that sample. Drawdown is the largest close-to-close peak-to-trough decline in the same lookback. BTC beta is covariance divided by BTC variance; correlation uses matched hourly returns. A high reading means two charts can carry similar exposure.</p>
@@ -405,18 +454,33 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,portf
   const oldOpen=new Set([...$('quant-rows').querySelectorAll?.('details[open]')||[]].map(e=>e.dataset.quant));
   let wasStale=false;if(deskAt&&Date.now()-deskAt>6*60000){desk=null;wasStale=true;}else if(deskAt&&desk?.rows.some(r=>!currentClosed(deepHour[r.symbol]?.bars,60,Date.now())||!currentClosed(deepFour[r.symbol]?.bars,240,Date.now()))){desk=null;wasStale=true;}
   const ranks=desk?.rows||[], ready=ranks.filter(r=>r.ready), available=ranks.filter(r=>r.score!==null);
+  $('outlook-summary').textContent=['Long','Short','Hold'].map(side=>{
+   const names=symbols.filter(symbol=>(ranks.find(r=>r.symbol===symbol)?.view.side??'Hold')===side);
+   return side+' — '+(names.join(', ')||'none');
+  }).join(' · ')+(ranks.length<symbols.length?' · Missing or stale assets default to Hold.':'');
+  const focus=ranks.find(r=>r.symbol===selected);
+  $('selected-outlook').textContent=selected+' · '+(focus?focus.view.side+' — '+focus.view.reason+
+   (focus.forecast?' · '+signed(focus.forecast.mean)+' gross through '+fmt(focus.forecast.end*1000):'')+
+   ' · '+costBps+' bp cost scenario':'Hold — waiting for fresh data');
   $('use-shortlist').disabled=available.length===0;
   $('desk-regime').textContent=desk?(desk.riskOn===null?'BTC regime unavailable':desk.riskOn?'BTC 4H above EMA 50':'Risk-off: BTC 4H at or below EMA 50')+' · '+(ready.length?ready.length+' setup'+(ready.length===1?'':'s')+' passed current screen checks; not independently validated.':'No setup passed every gate.'):'';
   if(!desk&&wasStale)$('desk-status').textContent='Rank expired. Refresh to request current data.';
   if(!ranks.length){$('quant-rows').innerHTML='<p class="dim">No rankable snapshot. Wait for both timeframes or refresh.</p>';return;}
   const field=(val,label)=>'<div class="fact"><strong>'+esc(val)+'</strong><small>'+esc(label)+'</small></div>';
   $('quant-rows').innerHTML=ranks.map((r,i)=>{
-   const {stats:q,hist:h,parts:p}=r;
+   const {stats:q,hist:h,parts:p,forecast:f,view}=r;
    const failed=r.gates.filter(g=>!g.ok), related=headlines.filter(n=>new RegExp('(^|[^a-z0-9])(?:'+assets[r.symbol][0]+'|'+r.symbol+')([^a-z0-9]|$)','i').test(n.title)).slice(0,2);
    const tag=r.score===null?'Unranked':r.ready?'Screen passes · unvalidated':'Research only';
    const range=h.from!==null&&h.to!==null?fmt(h.from*1000)+' to '+fmt((h.to+3600)*1000):'Window unavailable';
    const stress=q.beta===null?'—':signed(-5*q.beta);
-   return '<details class="quant-row" data-quant="'+r.symbol+'" '+(oldOpen.has(r.symbol)?'open':'')+'><summary>'+esc((r.score===null?'':(i+1)+'. ')+r.symbol)+' <span class="badge badge-tight '+(r.ready?'good':'')+'">'+esc(r.score===null?'No score':r.score+'/100')+'</span> <small>'+tag+'</small></summary>'+
+   return '<details class="quant-row" data-quant="'+r.symbol+'" '+(oldOpen.has(r.symbol)?'open':'')+'><summary>'+esc((r.score===null?'':(i+1)+'. ')+r.symbol)+' <span class="badge badge-tight '+(r.ready?'good':'')+'">'+esc(r.score===null?'No score':r.score+'/100')+'</span> <small>'+view.side+(f?' · 4H '+signed(f.mean):'')+' · '+tag+'</small></summary>'+
+    '<p class="quant-other"><strong>'+view.side+'</strong> — '+view.reason+'.'+(f?' Forecast ends '+fmt(f.end*1000)+'.':'')+'</p>'+
+    (f?'<div class="quant-table">'+[
+     [signed(f.mean),'Expected 4H move before costs'],
+     [displayPct(f.up*100,1),'Estimated chance of a rise'],
+     [signed(f.low)+' to '+signed(f.high),'Historical P10–P90 · '+f.matches+' matches'],
+     [displayPct(f.rmse,3)+' / '+displayPct(f.baseRmse,3),'Walk-forward RMSE vs mean · '+f.tests+' tests (lower is better)']
+    ].map(([v,k])=>field(v,k)).join('')+'</div>':'')+
     '<p class="quant-other">'+esc(r.ready?'Current screen checks pass; no independently validated trading edge.':r.score===null?'Some market inputs are missing; no numerical rank.':failed[0]?.text?'First failed gate: '+failed[0].text:'Price signals do not imply a forecast.')+'</p>'+
     '<div class="quant-table">'+[
      [(r.up1?'Up':'Not aligned')+' / '+(r.up4?'Up':'Not aligned'),'Trend · 1H / 4H'],
@@ -472,7 +536,8 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,portf
   if(deskBusy)return;deskBusy=true;$('desk-status').textContent='Refreshing the 1H and 4H research snapshot…';
   const r=await Promise.allSettled([fetchJson('/api/market?frame=60&deep=1'),fetchJson('/api/market?frame=240'),fetchQuotes()]);
   const keyed=v=>Object.fromEntries((v?.value?.results||[]).map(row=>[row.symbol,row]));
-  deepHour=keyed(r[0]);deepFour=keyed(r[1]);deepQuotes=r[2]?.value?.quotes||{};
+  deepHour=keyed(r[0]);deepFour=keyed(r[1]);const quoteFeed=r[2]?.value;
+  deepQuotes=Number.isFinite(quoteFeed?.at)&&quoteFeed.at<=Date.now()?quoteFeed.quotes||{}:{};
   const ok=r[0]?.value?.at&&r[1]?.value?.at;deskAt=ok?Math.min(r[0].value.at,r[1].value.at,r[2]?.value?.at??Date.now()):0;
   deskBusy=false;recomputeDesk();
   const status=desk?.rows?.length?'Snapshot '+fmt(deskAt)+' · '+desk.rows.filter(v=>v.score!==null).length+'/8 ranked'+(r[2].status==='rejected'?' · quotes unavailable':''):'Insufficient fresh data. Refresh to retry.';
@@ -482,9 +547,10 @@ function frontend(analyze,technical,quant,historical,shortlist,parseQuotes,portf
  const snapshot=()=>{recomputeDesk();return ({symbol:selected,frame:+$('frame').value,source:'Kraken spot; closed candles',fetchedAt:updated,starterRules:rules,chart:research(),quantitative:desk?.rows.find(d=>d.symbol===selected)||null,hypotheticalComparison:comparisonRisk(),technicals:records[selected]?latestTechnical(technical(records[selected].bars,+$('frame').value)):null,headlines:matching().slice(0,5),x:ctx[selected]||{status:'not_connected'}});};
  $('copy').onclick=async()=>{const prompt='Review this crypto snapshot as a risk-first portfolio analyst. Explain the factor contributions, benchmark-relative return, concentration, scenario risk, liquidity, and historical test limits. Verify freshness and linked news, check recent public X posts if accessible, and never infer sentiment from post counts. Report no setup when the gates fail. Do not place trades. Snapshot: '+JSON.stringify(snapshot());try{await navigator.clipboard.writeText(prompt);$('brief').textContent='Copied. Paste into your Dot chat for an AI read.';}catch{$('copyfallback').hidden=false;$('copyfallback').value=prompt;$('copyfallback').select();}};
  $('ai').onclick=async()=>{const s=selected,f=$('frame').value;$('ai').disabled=true;$('brief').textContent='Preparing source-grounded analysis…';try{const j=await fetchJson('/api/brief?asset='+s+'&frame='+f,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rules})});if(s===selected&&f===$('frame').value)$('brief').textContent=j.text;}catch{if(s===selected&&f===$('frame').value)$('brief').textContent='AI briefing unavailable. You can still copy the snapshot.';}finally{render();}};
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)renderDesk();});
  render();reload();reloadDesk();setInterval(()=>{if(!document.hidden)render();},30000);setInterval(()=>{if(!document.hidden)reloadDesk();},300000);setInterval(()=>{if(!document.hidden&&!busy)reload(false);},90000);setInterval(()=>{if(!document.hidden&&!busy)reload();},600000);
 }
-const script='const validBar='+validBar.toString()+';const contiguous='+contiguous.toString()+';const currentClosed='+currentClosed.toString()+';('+frontend.toString()+')('+analyze.toString()+','+technical.toString()+','+quant.toString()+','+historical.toString()+','+shortlist.toString()+','+parseQuotes.toString()+','+portfolioRisk.toString()+','+JSON.stringify(modelRules)+','+JSON.stringify(assets)+');';
+const script='const forecast4h='+forecast4h.toString()+';const outlook='+outlook.toString()+';const validBar='+validBar.toString()+';const contiguous='+contiguous.toString()+';const currentClosed='+currentClosed.toString()+';('+frontend.toString()+')('+analyze.toString()+','+technical.toString()+','+quant.toString()+','+historical.toString()+','+shortlist.toString()+','+parseQuotes.toString()+','+portfolioRisk.toString()+','+JSON.stringify(modelRules)+','+JSON.stringify(assets)+');';
 async function aiBrief(request,symbol,minutes,env){
  if(!env.OPENAI_API_KEY)return json({error:'AI not connected'},503);
  if(!request.headers.get('origin')||request.headers.get('origin')!==new URL(request.url).origin)return json({error:'Same-origin request required'},403);
@@ -499,7 +565,7 @@ async function aiBrief(request,symbol,minutes,env){
  const text=result.output?.flatMap(v=>v.content||[]).filter(p=>p.type==='output_text').map(p=>p.text).join('\n').trim();
  return text?json({text}):json({error:'No brief available'},503);
 }
-export { analyze, parseFeed, technical, quant, historical, shortlist, modelRules, validBar, contiguous, currentClosed, portfolioRisk };
+export { forecast4h, outlook, analyze, parseFeed, technical, quant, historical, shortlist, modelRules, validBar, contiguous, currentClosed, portfolioRisk };
 export default {async fetch(request,env={}){
  const u=new URL(request.url), p=u.pathname, symbol=u.searchParams.get('asset')||'BTC', minutes=Number(u.searchParams.get('frame')||60);
  const method=p==='/api/brief'?'POST':'GET';if(request.method!==method)return json({error:'Method not allowed'},405);
