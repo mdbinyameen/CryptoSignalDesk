@@ -54,8 +54,10 @@ public final class ForecastActivity extends DeskScreen {
         screen.addView(bar);
         selectTab(TABS.length - 1);
         screen.setOnApplyWindowInsetsListener((view, insets) -> {
-            scroll.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), 0);
-            bar.setPadding(insets.getSystemWindowInsetLeft(), 0, insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            int left = Math.max(gutter(this), insets.getSystemWindowInsetLeft());
+            int right = Math.max(gutter(this), insets.getSystemWindowInsetRight());
+            scroll.setPadding(left, insets.getSystemWindowInsetTop(), right, 0);
+            bar.setPadding(left, 0, right, insets.getSystemWindowInsetBottom());
             return insets;
         });
         setContentView(screen);

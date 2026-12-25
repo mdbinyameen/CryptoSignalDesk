@@ -51,10 +51,10 @@ public final class DeskActivity extends DeskScreen {
         LinearLayout bar = tabBar();
         root.addView(bar);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            scroll.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), 0);
-            bar.setPadding(insets.getSystemWindowInsetLeft(), 0, insets.getSystemWindowInsetRight(),
-                insets.getSystemWindowInsetBottom());
+            int left = Math.max(gutter(this), insets.getSystemWindowInsetLeft());
+            int right = Math.max(gutter(this), insets.getSystemWindowInsetRight());
+            scroll.setPadding(left, insets.getSystemWindowInsetTop(), right, 0);
+            bar.setPadding(left, 0, right, insets.getSystemWindowInsetBottom());
             return insets;
         });
         setContentView(root);
@@ -171,7 +171,8 @@ public final class DeskActivity extends DeskScreen {
             assets[i] = Research.asset(series.get(i), series.get(0));
             funding[i] = perps == null || perps[i] == null ? Double.NaN : perps[i].hourlyFunding;
         }
-        regime = Research.regime(series, funding);
+        // Without funding the other weights shift, so a score shown before it arrives would jump.
+        regime = loading && perps == null ? null : Research.regime(series, funding);
         update();
     }
 

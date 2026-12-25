@@ -45,6 +45,12 @@ abstract class DeskScreen extends Activity {
         }
     }
 
+    /** Side space that keeps content at most 680dp wide and centred on tablets and foldables. */
+    static int gutter(Activity activity) {
+        float spare = activity.getResources().getConfiguration().screenWidthDp - 680;
+        return Math.round(Math.max(0, spare / 2) * activity.getResources().getDisplayMetrics().density);
+    }
+
     final int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
 
     final LinearLayout stack() {

@@ -15,7 +15,7 @@ public final class MainActivity extends Activity {
   ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackgroundColor(getColor(DeskScreen.BACKGROUND));
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
   root.setPadding(dp(22),dp(20),dp(22),dp(20));
-  sc.setOnApplyWindowInsetsListener((v,insets)->{root.setPadding(dp(22)+insets.getSystemWindowInsetLeft(),dp(20)+insets.getSystemWindowInsetTop(),dp(22)+insets.getSystemWindowInsetRight(),dp(20)+insets.getSystemWindowInsetBottom());return insets;});
+  sc.setOnApplyWindowInsetsListener((v,insets)->{root.setPadding(dp(22)+Math.max(DeskScreen.gutter(this),insets.getSystemWindowInsetLeft()),dp(20)+insets.getSystemWindowInsetTop(),dp(22)+Math.max(DeskScreen.gutter(this),insets.getSystemWindowInsetRight()),dp(20)+insets.getSystemWindowInsetBottom());return insets;});
   sc.addView(root);setContentView(sc);
   text(root,"MARKET RESEARCH / SPOT USD",13,SignalWidget.GREEN);
   text(root,"Quant Signal Desk",30,SignalWidget.INK);
