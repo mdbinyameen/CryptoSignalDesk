@@ -17,7 +17,7 @@ The forecast screen shows Kraken's 4H candlesticks and 24H/72H paper forecasts. 
 
 Pick a Kraken taker-fee scenario to see modeled net long and short returns. The native and web forecast math use the same frozen model. Hold remains the dashboard action. The Android widget opens this native screen from its chart and opens widget settings from its gear.
 
-**Connect wallet and swap** opens the [official Uniswap swap interface](https://app.uniswap.org/swap) through Android. Connect a self-custody wallet there and select the network, tokens and amount yourself. The wallet handles authorization. Quant Signal Desk does not collect wallet credentials, create transactions or pass Kraken forecast values to Uniswap. The Android app needs only INTERNET permission.
+The Android app needs only INTERNET permission. It does not connect to wallets or place orders.
 
 Build: JRE 17+, Eclipse ECJ 3.40, Android SDK platform 35 and build tools 35.0.0, OpenSSL and zip. See build.sh and its variables. A personal signing key lives in .signing by default; do not share it or add it to this archive. Build outputs and cache are not source.
 

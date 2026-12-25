@@ -21,3 +21,7 @@ The launcher and home-screen widget chart now open a native Android screen with 
 ## Native research app
 
 The launcher now opens a four-tab app with market regime, coin research, portfolio risk and the existing forecasts. `ResearchTest` checks the regime port against scores produced by the original Python model, plus risk math, look-ahead and missing-data guards. None of these additions changes the Hold action or claims a trading edge.
+
+## First Google Play build
+
+The Uniswap handoff was removed before the first Play upload. The app has no wallet or trading feature.

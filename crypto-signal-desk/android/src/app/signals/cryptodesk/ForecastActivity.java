@@ -1,8 +1,6 @@
 package app.signals.cryptodesk;
 
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,7 +17,6 @@ import java.util.concurrent.Future;
 public final class ForecastActivity extends DeskScreen {
     private static final int FOUR_HOUR_FRAME = 2;
     private static final long FRESH_MS = 6 * 60_000L;
-    private static final String SWAP_URL = "https://app.uniswap.org/swap";
     private static final DateTimeFormatter UTC =
         DateTimeFormatter.ofPattern("MMM d, HH:mm 'UTC'", Locale.getDefault()).withZone(ZoneOffset.UTC);
 
@@ -86,17 +83,6 @@ public final class ForecastActivity extends DeskScreen {
         outcome24 = forecastCard(root, "24-hour hold");
         outcome72 = forecastCard(root, "72-hour hold");
 
-        LinearLayout swapPanel = card(root);
-        text(swapPanel, "Wallet and swaps", 19, SignalWidget.INK, true);
-        text(swapPanel, "Connect your self-custody wallet in Uniswap. Choose a network and tokens there, review fees and approve the swap in your wallet.", 14, SignalWidget.TEXT, false);
-        button(swapPanel, "Connect wallet and swap ↗", () -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(SWAP_URL))
-                    .addCategory(Intent.CATEGORY_BROWSABLE));
-            } catch (ActivityNotFoundException error) {
-                Toast.makeText(this, "Install a browser or wallet to open Uniswap.", Toast.LENGTH_LONG).show();
-            }
-        });
         button(root, "Home-screen widget settings", () -> startActivity(new Intent(this, MainActivity.class)));
 
         coin.setOnItemSelectedListener(listener(() -> {

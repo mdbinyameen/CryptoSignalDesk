@@ -238,7 +238,7 @@ public final class DeskActivity extends DeskScreen {
         LinearLayout about = card(content);
         text(about, "Privacy and risk", 18, SignalWidget.INK, true);
         text(about, "Quant Signal Desk has no account, ads or tracking. Your holdings and settings stay on this device and are deleted when you uninstall. "
-            + "Prices come directly from Kraken, which can see your IP address like any website. This app is not affiliated with Kraken or Uniswap.\n\n"
+            + "Prices come directly from Kraken, which can see your IP address like any website. This app is not affiliated with Kraken.\n\n"
             + "For research only. This is not financial advice, and crypto can lose all of its value.", 14, SignalWidget.TEXT, false);
         button(about, "Read the privacy policy", () -> {
             try {
