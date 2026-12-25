@@ -42,4 +42,6 @@ Market data comes from Kraken's public feeds. Quant Signal Desk is not affiliate
 
 Images: `icon.png` (512 x 512), `feature.png` (1024 x 500) and five phone screenshots (1080 x 1920). `promo.mp4` is the source for the YouTube video. Portfolio images use sample holdings.
 
-**Promo video:** https://youtu.be/_DFtBgiJcuw (unlisted, BMTechStudios channel)
+**Promo video:** https://youtu.be/V2oDKaxOGIE (unlisted, BMTechStudios channel). Made with AI tools; the voice is Kokoro (Apache 2.0) and the music is original.
+
+**Tags:** Cryptocurrency, Finance, Investment
