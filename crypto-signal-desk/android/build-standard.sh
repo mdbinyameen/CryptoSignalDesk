@@ -49,4 +49,4 @@ fi
   --out build/Quant-Signal-Desk.apk "$work/aligned.apk"
 "$BT/apksigner" verify --verbose build/Quant-Signal-Desk.apk
 "$BT/aapt2" dump badging build/Quant-Signal-Desk.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|uses-permission:|launchable-activity:)'
-sha256sum build/Quant-Signal-Desk.apk > build/Quant-Signal-Desk.apk.sha256
+(cd build; sha256sum Quant-Signal-Desk.apk > Quant-Signal-Desk.apk.sha256)
