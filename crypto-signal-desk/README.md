@@ -1,11 +1,11 @@
 # Quant Signal Desk
 
-A private, research-only crypto dashboard and a native Android home-screen companion. Neither product connects to an exchange account or places orders.
+A private, research-only crypto dashboard and a native Android research app with a home-screen widget. Neither product connects to an exchange account or places orders.
 
 | Directory | What it contains |
 | --- | --- |
 | [dashboard](dashboard/) | The Worker web app: chart indicators, four-chart comparison, quantitative rankings and historical tests |
-| [android](android/) | Android widget source, resources, starter rules and APK build script |
+| [android](android/) | Android app and widget source, research engine, tests and APK build scripts |
 
 ## Dashboard
 

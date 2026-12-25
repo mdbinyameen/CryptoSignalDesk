@@ -1,0 +1,11 @@
+<resources>
+  <color name="paper">#1E1A15</color>
+  <color name="card">#2A251E</color>
+  <color name="ink">#F1E8D6</color>
+  <color name="text">#C9BDA8</color>
+  <color name="green">#8CC9A1</color>
+  <color name="red">#E8938A</color>
+  <color name="amber">#E0B469</color>
+  <color name="rule">#4A4236</color>
+  <color name="button">#3D362B</color>
+</resources>

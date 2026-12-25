@@ -1,16 +1,9 @@
 package app.signals.cryptodesk;
 
-import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.View;
 import android.widget.*;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -21,12 +14,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-public final class ForecastActivity extends Activity {
-    private static final int BACKGROUND = Color.rgb(12, 19, 28);
-    private static final int PANEL = Color.rgb(23, 36, 50);
+public final class ForecastActivity extends DeskScreen {
     private static final int FOUR_HOUR_FRAME = 2;
     private static final long FRESH_MS = 6 * 60_000L;
-    private static final String SWAP_URL = "https://app.uniswap.org/swap";
     private static final DateTimeFormatter UTC =
         DateTimeFormatter.ofPattern("MMM d, HH:mm 'UTC'", Locale.getDefault()).withZone(ZoneOffset.UTC);
 
@@ -50,55 +40,51 @@ public final class ForecastActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(BACKGROUND);
-        getWindow().setNavigationBarColor(BACKGROUND);
+        getWindow().setStatusBarColor(getColor(BACKGROUND));
+        getWindow().setNavigationBarColor(getColor(PANEL));
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BACKGROUND);
+        scroll.setBackgroundColor(getColor(BACKGROUND));
         LinearLayout root = stack();
         scroll.addView(root);
         scroll.setFillViewport(true);
         root.setPadding(dp(20), dp(12), dp(20), dp(24));
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            root.setPadding(dp(20) + insets.getSystemWindowInsetLeft(), dp(12) + insets.getSystemWindowInsetTop(),
-                dp(20) + insets.getSystemWindowInsetRight(), dp(24) + insets.getSystemWindowInsetBottom());
+        LinearLayout screen = stack(), bar = tabBar();
+        screen.setBackgroundColor(getColor(BACKGROUND));
+        screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        screen.addView(bar);
+        selectTab(TABS.length - 1);
+        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left = Math.max(gutter(this), insets.getSystemWindowInsetLeft());
+            int right = Math.max(gutter(this), insets.getSystemWindowInsetRight());
+            scroll.setPadding(left, insets.getSystemWindowInsetTop(), right, 0);
+            bar.setPadding(left, 0, right, insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(scroll);
+        setContentView(screen);
 
-        text(root, "Quant Signal Desk", 29, Color.WHITE, true);
+        text(root, "Forecasts", 29, SignalWidget.INK, true);
         coin = picker(root, "USD spot pair", Market.COINS,
             Math.max(0, Math.min(Market.COINS.length - 1,
                 Market.prefs(this).getInt("native_pair", Market.coin(this)))));
         LinearLayout marketPanel = card(root);
-        text(marketPanel, "Kraken · 4H candlesticks", 17, Color.WHITE, true);
-        price = text(marketPanel, "—", 31, Color.WHITE, true);
+        text(marketPanel, "Kraken · 4H candlesticks", 17, SignalWidget.INK, true);
+        price = text(marketPanel, "—", 31, SignalWidget.INK, true);
         marketStatus = text(marketPanel, "Loading Kraken data…", 13, SignalWidget.TEXT, false);
         ohlc = new TextView(this);
-        ohlc.setTextColor(SignalWidget.TEXT);
+        ohlc.setTextColor(getColor(SignalWidget.TEXT));
         ohlc.setTextSize(13);
         chart = new CandleChart(this, this::inspect);
         marketPanel.addView(chart, new LinearLayout.LayoutParams(-1, dp(208)));
         marketPanel.addView(ohlc);
         button(marketPanel, "Refresh chart", this::refresh);
 
-        text(root, "Paper forecasts", 22, Color.WHITE, true);
+        text(root, "Paper forecasts", 22, SignalWidget.INK, true);
         text(root, "Dashboard action · Hold", 15, SignalWidget.AMBER, true);
         fee = picker(root, "Kraken taker fee per fill", new String[]{"80 bp · entry tier", "38 bp · lower tier"},
             Market.prefs(this).getInt("native_fee", 80) == 38 ? 1 : 0);
         outcome24 = forecastCard(root, "24-hour hold");
         outcome72 = forecastCard(root, "72-hour hold");
 
-        LinearLayout swapPanel = card(root);
-        text(swapPanel, "Wallet and swaps", 19, Color.WHITE, true);
-        text(swapPanel, "Connect your self-custody wallet in Uniswap. Choose a network and tokens there, review fees and approve the swap in your wallet.", 14, SignalWidget.TEXT, false);
-        button(swapPanel, "Connect wallet and swap ↗", () -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(SWAP_URL))
-                    .addCategory(Intent.CATEGORY_BROWSABLE));
-            } catch (ActivityNotFoundException error) {
-                Toast.makeText(this, "Install a browser or wallet to open Uniswap.", Toast.LENGTH_LONG).show();
-            }
-        });
         button(root, "Home-screen widget settings", () -> startActivity(new Intent(this, MainActivity.class)));
 
         coin.setOnItemSelectedListener(listener(() -> {
@@ -110,6 +96,13 @@ public final class ForecastActivity extends Activity {
             Market.prefs(this).edit().putInt("native_fee", selectedFee()).apply();
             renderForecasts();
         }));
+    }
+
+    @Override void open(int index) {
+        if (index == TABS.length - 1) return;
+        startActivity(new Intent(this, DeskActivity.class).putExtra("tab", index)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
     }
 
     @Override protected void onResume() {
@@ -215,70 +208,9 @@ public final class ForecastActivity extends Activity {
     private static String signed(double n) { return String.format(Locale.getDefault(), "%+.2f%%", n); }
     private static String timestamp(long sec) { return UTC.format(Instant.ofEpochSecond(sec)); }
     private int selectedFee() { return fee.getSelectedItemPosition() == 1 ? 38 : 80; }
-    private int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
-
-    private LinearLayout stack() {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        return layout;
-    }
-
-    private LinearLayout card(LinearLayout root) {
-        LinearLayout card = stack();
-        card.setPadding(dp(14), dp(10), dp(14), dp(12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(PANEL);
-        bg.setCornerRadius(dp(14));
-        card.setBackground(bg);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.setMargins(0, dp(8), 0, dp(12));
-        root.addView(card, params);
-        return card;
-    }
-
     private TextView forecastCard(LinearLayout root, String title) {
         LinearLayout card = card(root);
-        text(card, title, 18, Color.WHITE, true);
+        text(card, title, 18, SignalWidget.INK, true);
         return text(card, "Waiting for Kraken…", 15, SignalWidget.TEXT, false);
-    }
-
-    private TextView text(LinearLayout root, String label, int size, int color, boolean bold) {
-        TextView view = new TextView(this);
-        view.setText(label);
-        view.setTextColor(color);
-        view.setTextSize(size);
-        if (bold) view.setTypeface(null, Typeface.BOLD);
-        view.setPadding(0, dp(4), 0, dp(5));
-        root.addView(view);
-        return view;
-    }
-
-    private Spinner picker(LinearLayout root, String label, String[] options, int selected) {
-        TextView title = text(root, label, 14, SignalWidget.TEXT, false);
-        Spinner picker = new Spinner(this);
-        picker.setId(View.generateViewId());
-        title.setLabelFor(picker.getId());
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        picker.setAdapter(adapter);
-        picker.setSelection(selected);
-        root.addView(picker, new LinearLayout.LayoutParams(-1, dp(48)));
-        return picker;
-    }
-
-    private void button(LinearLayout root, String title, Runnable onClick) {
-        Button button = new Button(this);
-        button.setText(title);
-        button.setAllCaps(false);
-        button.setMinHeight(dp(48));
-        button.setOnClickListener(view -> onClick.run());
-        root.addView(button, new LinearLayout.LayoutParams(-1, -2));
-    }
-
-    private static AdapterView.OnItemSelectedListener listener(Runnable task) {
-        return new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { task.run(); }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        };
     }
 }

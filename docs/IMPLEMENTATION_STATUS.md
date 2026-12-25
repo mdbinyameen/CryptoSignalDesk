@@ -17,3 +17,11 @@ Verified the replay, dashboard regression suite, Worker build and validation, of
 ## Native Android market screen
 
 The launcher and home-screen widget chart now open a native Android screen with Kraken candles, candle inspection, one-minute refresh, and both fee-adjusted paper forecasts. The wallet control hands off to Uniswap for self-custody connection and swap approval. Forecasting and charting stay in the Android app. Android forecast tests check numerical parity against the verified web model. No real swaps were submitted during testing.
+
+## Native research app
+
+The launcher now opens a four-tab app with market regime, coin research, portfolio risk and the existing forecasts. `ResearchTest` checks the regime port against scores produced by the original Python model, plus risk math, look-ahead and missing-data guards. None of these additions changes the Hold action or claims a trading edge.
+
+## First Google Play build
+
+The Uniswap handoff was removed before the first Play upload. The app has no wallet or trading feature.

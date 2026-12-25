@@ -41,17 +41,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Verify signal math
-        run: |
-          mkdir -p build/signal-tests
-          javac -d build/signal-tests src/app/signals/cryptodesk/{SignalMath,PaperForecast}.java test/{SignalMathTest,PaperForecastTest}.java
-          java -cp build/signal-tests app.signals.cryptodesk.SignalMathTest
-          java -cp build/signal-tests app.signals.cryptodesk.PaperForecastTest
+        run: bash test/run.sh
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@v3
         with:
           packages: ''
       - name: Ensure Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
       - name: Build and verify signed test APK
         run: bash build-standard.sh
       - uses: actions/upload-artifact@v4
