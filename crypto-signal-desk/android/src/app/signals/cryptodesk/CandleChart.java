@@ -2,7 +2,6 @@ package app.signals.cryptodesk;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.view.MotionEvent;
 import android.view.View;
@@ -57,7 +56,7 @@ final class CandleChart extends View {
         }
         double span = Math.max(high - low, high * .001);
         paint.setStrokeWidth(density);
-        paint.setColor(Color.rgb(51, 73, 94));
+        paint.setColor(getContext().getColor(SignalWidget.RULE));
         for (int i = 0; i <= 4; i++) {
             float y = top + (bottom - top) * i / 4;
             canvas.drawLine(left, y, right, y, paint);
@@ -66,10 +65,10 @@ final class CandleChart extends View {
             SignalMath.Bar bar = bars.get(i);
             float x = left + width * (i + .5f);
             if (i == selected) {
-                paint.setColor(Color.rgb(76, 106, 130));
+                paint.setColor(getContext().getColor(SignalWidget.TEXT));
                 canvas.drawLine(x, top - 4 * density, x, bottom + 4 * density, paint);
             }
-            paint.setColor(bar.close >= bar.open ? SignalWidget.MINT : SignalWidget.RED);
+            paint.setColor(getContext().getColor(bar.close >= bar.open ? SignalWidget.GREEN : SignalWidget.RED));
             canvas.drawLine(x, y(bar.high, low, span, top, bottom),
                 x, y(bar.low, low, span, top, bottom), paint);
             float a = y(bar.open, low, span, top, bottom), b = y(bar.close, low, span, top, bottom);

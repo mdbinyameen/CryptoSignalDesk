@@ -2,7 +2,6 @@ package app.signals.cryptodesk;
 
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -44,38 +43,43 @@ public final class ForecastActivity extends DeskScreen {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(BACKGROUND);
-        getWindow().setNavigationBarColor(BACKGROUND);
+        getWindow().setStatusBarColor(getColor(BACKGROUND));
+        getWindow().setNavigationBarColor(getColor(PANEL));
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BACKGROUND);
+        scroll.setBackgroundColor(getColor(BACKGROUND));
         LinearLayout root = stack();
         scroll.addView(root);
         scroll.setFillViewport(true);
         root.setPadding(dp(20), dp(12), dp(20), dp(24));
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            root.setPadding(dp(20) + insets.getSystemWindowInsetLeft(), dp(12) + insets.getSystemWindowInsetTop(),
-                dp(20) + insets.getSystemWindowInsetRight(), dp(24) + insets.getSystemWindowInsetBottom());
+        LinearLayout screen = stack(), bar = tabBar();
+        screen.setBackgroundColor(getColor(BACKGROUND));
+        screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        screen.addView(bar);
+        selectTab(TABS.length - 1);
+        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+            scroll.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), 0);
+            bar.setPadding(insets.getSystemWindowInsetLeft(), 0, insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(scroll);
+        setContentView(screen);
 
-        text(root, "Quant Signal Desk", 29, Color.WHITE, true);
+        text(root, "Forecasts", 29, SignalWidget.INK, true);
         coin = picker(root, "USD spot pair", Market.COINS,
             Math.max(0, Math.min(Market.COINS.length - 1,
                 Market.prefs(this).getInt("native_pair", Market.coin(this)))));
         LinearLayout marketPanel = card(root);
-        text(marketPanel, "Kraken · 4H candlesticks", 17, Color.WHITE, true);
-        price = text(marketPanel, "—", 31, Color.WHITE, true);
+        text(marketPanel, "Kraken · 4H candlesticks", 17, SignalWidget.INK, true);
+        price = text(marketPanel, "—", 31, SignalWidget.INK, true);
         marketStatus = text(marketPanel, "Loading Kraken data…", 13, SignalWidget.TEXT, false);
         ohlc = new TextView(this);
-        ohlc.setTextColor(SignalWidget.TEXT);
+        ohlc.setTextColor(getColor(SignalWidget.TEXT));
         ohlc.setTextSize(13);
         chart = new CandleChart(this, this::inspect);
         marketPanel.addView(chart, new LinearLayout.LayoutParams(-1, dp(208)));
         marketPanel.addView(ohlc);
         button(marketPanel, "Refresh chart", this::refresh);
 
-        text(root, "Paper forecasts", 22, Color.WHITE, true);
+        text(root, "Paper forecasts", 22, SignalWidget.INK, true);
         text(root, "Dashboard action · Hold", 15, SignalWidget.AMBER, true);
         fee = picker(root, "Kraken taker fee per fill", new String[]{"80 bp · entry tier", "38 bp · lower tier"},
             Market.prefs(this).getInt("native_fee", 80) == 38 ? 1 : 0);
@@ -83,7 +87,7 @@ public final class ForecastActivity extends DeskScreen {
         outcome72 = forecastCard(root, "72-hour hold");
 
         LinearLayout swapPanel = card(root);
-        text(swapPanel, "Wallet and swaps", 19, Color.WHITE, true);
+        text(swapPanel, "Wallet and swaps", 19, SignalWidget.INK, true);
         text(swapPanel, "Connect your self-custody wallet in Uniswap. Choose a network and tokens there, review fees and approve the swap in your wallet.", 14, SignalWidget.TEXT, false);
         button(swapPanel, "Connect wallet and swap ↗", () -> {
             try {
@@ -104,6 +108,13 @@ public final class ForecastActivity extends DeskScreen {
             Market.prefs(this).edit().putInt("native_fee", selectedFee()).apply();
             renderForecasts();
         }));
+    }
+
+    @Override void open(int index) {
+        if (index == TABS.length - 1) return;
+        startActivity(new Intent(this, DeskActivity.class).putExtra("tab", index)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
     }
 
     @Override protected void onResume() {
@@ -211,7 +222,7 @@ public final class ForecastActivity extends DeskScreen {
     private int selectedFee() { return fee.getSelectedItemPosition() == 1 ? 38 : 80; }
     private TextView forecastCard(LinearLayout root, String title) {
         LinearLayout card = card(root);
-        text(card, title, 18, Color.WHITE, true);
+        text(card, title, 18, SignalWidget.INK, true);
         return text(card, "Waiting for Kraken…", 15, SignalWidget.TEXT, false);
     }
 }

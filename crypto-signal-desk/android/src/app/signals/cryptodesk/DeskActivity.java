@@ -1,7 +1,6 @@
 package app.signals.cryptodesk;
 
 import android.content.Intent;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -18,51 +17,39 @@ import java.util.concurrent.Executors;
 
 /** Launcher screen: market regime, per-coin research and portfolio risk on daily Kraken candles. */
 public final class DeskActivity extends DeskScreen {
-    private static final int DAILY = 3, HISTORY = 721, N = Market.COINS.length;
+    private static final int FOUR_HOUR = 2, DAILY = 3, HISTORY = 721, N = Market.COINS.length;
     private static final int MARKETS = 0, RESEARCH = 1, PORTFOLIO = 2;
+    private static final String PRIVACY_URL = "https://github.com/mdbinyameen/QuantSignalDesk/blob/main/docs/PRIVACY.md";
     private static final long REFRESH_MS = 15 * 60_000L;
     private static final double RISK_PCT = 1, STOP_ATRS = 2;
-    private static final String[] TABS = {"Markets", "Research", "Portfolio", "Forecasts"};
     private static final DateTimeFormatter UTC =
         DateTimeFormatter.ofPattern("MMM d, HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC);
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Market.Snapshot[] markets = new Market.Snapshot[N];
     private final Research.Asset[] assets = new Research.Asset[N];
-    private final TextView[] tabs = new TextView[TABS.length];
     private Market.Perp[] perps;
     private Research.Regime regime;
-    private boolean loading, failed;
-    private int tab, coin;
+    private Market.Snapshot fourHour;
+    private boolean loading, failed, fourHourLoading;
+    private int tab, coin, fourHourCoin = -1;
     private ScrollView scroll;
     private LinearLayout content, results;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(BACKGROUND);
-        getWindow().setNavigationBarColor(PANEL);
-        tab = state == null ? MARKETS : state.getInt("tab", MARKETS);
+        getWindow().setStatusBarColor(getColor(BACKGROUND));
+        getWindow().setNavigationBarColor(getColor(PANEL));
+        tab = state == null ? getIntent().getIntExtra("tab", MARKETS) : state.getInt("tab", MARKETS);
         LinearLayout root = stack();
-        root.setBackgroundColor(BACKGROUND);
+        root.setBackgroundColor(getColor(BACKGROUND));
         scroll = new ScrollView(this);
         content = stack();
         content.setPadding(dp(20), dp(12), dp(20), dp(24));
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout bar = new LinearLayout(this);
-        bar.setBackgroundColor(PANEL);
+        LinearLayout bar = tabBar();
         root.addView(bar);
-        for (int i = 0; i < TABS.length; i++) {
-            int index = i;
-            TextView item = new TextView(this);
-            item.setText(TABS[i]);
-            item.setTextSize(14);
-            item.setGravity(Gravity.CENTER);
-            item.setMinHeight(dp(56));
-            item.setOnClickListener(v -> open(index));
-            tabs[i] = item;
-            bar.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
-        }
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             scroll.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                 insets.getSystemWindowInsetRight(), 0);
@@ -83,6 +70,7 @@ public final class DeskActivity extends DeskScreen {
         coin = Math.max(0, Math.min(N - 1, Market.prefs(this).getInt("native_pair", Market.coin(this))));
         render();
         refresh(false);
+        loadFourHour(false);
     }
 
     @Override protected void onDestroy() {
@@ -90,7 +78,12 @@ public final class DeskActivity extends DeskScreen {
         super.onDestroy();
     }
 
-    private void open(int index) {
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        open(intent.getIntExtra("tab", tab));
+    }
+
+    @Override void open(int index) {
         if (index == TABS.length - 1) {
             startActivity(new Intent(this, ForecastActivity.class));
             return;
@@ -145,6 +138,31 @@ public final class DeskActivity extends DeskScreen {
         });
     }
 
+    /** Loads four-hour candles for the selected coin only. */
+    private void loadFourHour(boolean force) {
+        int index = coin;
+        fourHourLoading = true;
+        io.execute(() -> {
+            Market.Snapshot saved = Market.cached(getApplicationContext(), index, FOUR_HOUR, HISTORY);
+            long now = System.currentTimeMillis();
+            boolean recent = saved != null && now >= saved.fetched && now - saved.fetched < REFRESH_MS
+                && Technical.current(saved.bars, Technical.FOUR_HOURS, now);
+            if (force || !recent) try {
+                saved = Market.fetch(getApplicationContext(), index, FOUR_HOUR, HISTORY);
+            } catch (Exception e) {
+                // Keep the saved candles. The technical read hides them once they are out of date.
+            }
+            Market.Snapshot latest = saved;
+            runOnUiThread(() -> {
+                if (isDestroyed() || index != coin) return;
+                fourHour = latest;
+                fourHourCoin = index;
+                fourHourLoading = false;
+                if (tab == RESEARCH) render();
+            });
+        });
+    }
+
     private void analyze() {
         if (isDestroyed()) return;
         List<List<SignalMath.Bar>> series = series();
@@ -172,10 +190,7 @@ public final class DeskActivity extends DeskScreen {
     private void render() {
         content.removeAllViews();
         results = null;
-        for (int i = 0; i < tabs.length; i++) {
-            tabs[i].setSelected(i == tab);
-            tabs[i].setTextColor(i == tab ? SignalWidget.MINT : SignalWidget.TEXT);
-        }
+        selectTab(tab);
         if (tab == RESEARCH) renderResearch();
         else if (tab == PORTFOLIO) renderPortfolio();
         else renderMarkets();
@@ -184,32 +199,33 @@ public final class DeskActivity extends DeskScreen {
     private void renderStatus(LinearLayout root) {
         Market.Snapshot btc = markets[0];
         boolean current = btc != null && Research.current(btc.bars, System.currentTimeMillis());
-        String status = loading ? "Refreshing Kraken…" : failed ? "Some feeds failed. Showing the latest saved data." : "Kraken daily candles";
+        String status = loading ? "Refreshing Kraken…" : failed ? btc == null ? "Could not load Kraken data. Check your connection." : "Some feeds failed. Showing the latest saved data." : "Kraken daily candles";
         if (btc != null) status += "\nBTC price " + UTC.format(Instant.ofEpochMilli(btc.fetched))
             + (current ? "" : " · analysis is out of date");
         text(root, status, 13, !loading && (failed || !current) ? SignalWidget.AMBER : SignalWidget.TEXT, false);
+        if (failed && !loading) button(root, "Try again", () -> { refresh(true); loadFourHour(true); });
     }
 
     private void renderMarkets() {
-        text(content, "Quant Signal Desk", 29, Color.WHITE, true);
+        text(content, "Quant Signal Desk", 29, SignalWidget.INK, true);
         renderStatus(content);
         LinearLayout panel = card(content);
-        text(panel, "Market regime", 18, Color.WHITE, true);
+        text(panel, "Market regime", 18, SignalWidget.INK, true);
         if (regime == null || Double.isNaN(regime.score)) {
             text(panel, loading ? "Loading market history…" : "Not enough current data to classify.", 15, SignalWidget.TEXT, false);
         } else {
             text(panel, regime.zone + " · " + Math.round(regime.score) + "/100", 27, tone(regime.zone), true);
             for (Research.Component part : regime.parts)
-                row(panel, part.name + "\n" + part.signal, part.available ? part.score + "" : "—", Color.WHITE);
+                row(panel, part.name + "\n" + part.signal, part.available ? part.score + "" : "—", SignalWidget.INK);
             text(panel, "Heuristic score on eight coins. It describes conditions and does not predict returns.", 13, SignalWidget.TEXT, false);
         }
-        text(content, "Coins", 22, Color.WHITE, true);
+        text(content, "Coins", 22, SignalWidget.INK, true);
         for (int i = 0; i < N; i++) {
             int index = i;
             Research.Asset a = assets[i];
             LinearLayout item = card(content);
-            row(item, Market.COINS[i], markets[i] == null ? "—" : Market.price(markets[i].price), Color.WHITE);
-            if (a == null) text(item, loading ? "Loading…" : "One year of aligned daily history unavailable.", 14, SignalWidget.TEXT, false);
+            row(item, Market.COINS[i], markets[i] == null ? "—" : Market.price(markets[i].price), SignalWidget.INK);
+            if (a == null) text(item, loading ? "Loading…" : markets[i] == null ? "Not loaded." : "One year of aligned daily history unavailable.", 14, SignalWidget.TEXT, false);
             else {
                 row(item, "90-day return rank " + rank(i) + " of " + N, a.stance, tone(a.stance));
                 text(item, "7d " + signed(a.r7) + "   30d " + signed(a.r30) + "   90d " + signed(a.r90)
@@ -218,7 +234,19 @@ public final class DeskActivity extends DeskScreen {
             item.setMinimumHeight(dp(48));
             item.setOnClickListener(v -> { select(index); open(RESEARCH); });
         }
-        button(content, "Refresh", () -> refresh(true));
+        button(content, "Refresh", () -> { refresh(true); loadFourHour(true); });
+        LinearLayout about = card(content);
+        text(about, "Privacy and risk", 18, SignalWidget.INK, true);
+        text(about, "Quant Signal Desk has no account, ads or tracking. Your holdings and settings stay on this device and are deleted when you uninstall. "
+            + "Prices come directly from Kraken, which can see your IP address like any website. This app is not affiliated with Kraken or Uniswap.\n\n"
+            + "For research only. This is not financial advice, and crypto can lose all of its value.", 14, SignalWidget.TEXT, false);
+        button(about, "Read the privacy policy", () -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_URL)).addCategory(Intent.CATEGORY_BROWSABLE));
+            } catch (android.content.ActivityNotFoundException error) {
+                Toast.makeText(this, "Install a browser to open the privacy policy.", Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private int rank(int index) {
@@ -230,10 +258,11 @@ public final class DeskActivity extends DeskScreen {
     private void select(int index) {
         coin = index;
         Market.prefs(this).edit().putInt("native_pair", index).apply();
+        loadFourHour(false);
     }
 
     private void renderResearch() {
-        text(content, "Research", 29, Color.WHITE, true);
+        text(content, "Research", 29, SignalWidget.INK, true);
         renderStatus(content);
         Spinner picker = picker(content, "USD spot pair", Market.COINS, coin);
         picker.setOnItemSelectedListener(listener(() -> {
@@ -243,10 +272,10 @@ public final class DeskActivity extends DeskScreen {
         Market.Snapshot market = markets[coin];
         Research.Asset a = assets[coin];
         LinearLayout chartCard = card(content);
-        text(chartCard, "Kraken · daily candlesticks", 17, Color.WHITE, true);
-        text(chartCard, market == null ? "—" : Market.price(market.price), 31, Color.WHITE, true);
+        text(chartCard, "Kraken · daily candlesticks", 17, SignalWidget.INK, true);
+        text(chartCard, market == null ? "—" : Market.price(market.price), 31, SignalWidget.INK, true);
         TextView ohlc = new TextView(this);
-        ohlc.setTextColor(SignalWidget.TEXT);
+        ohlc.setTextColor(getColor(SignalWidget.TEXT));
         CandleChart chart = new CandleChart(this, bar -> ohlc.setText(bar == null ? "No candles loaded." :
             Instant.ofEpochSecond(bar.time).toString().substring(0, 10) + "\nO " + Market.price(bar.open) + "   H " + Market.price(bar.high)
                 + "\nL " + Market.price(bar.low) + "   C " + Market.price(bar.close)));
@@ -255,83 +284,122 @@ public final class DeskActivity extends DeskScreen {
         chartCard.addView(ohlc);
         if (market != null) chart.update(market.bars);
         if (a == null) {
-            text(content, loading ? "Loading one year of history…" : "Analysis needs one year of gap-free daily candles for this coin and BTC.", 15, SignalWidget.TEXT, false);
+            text(content, loading ? "Loading one year of history…" : market == null ? "Not loaded." : "Analysis needs one year of gap-free daily candles for this coin and BTC.", 15, SignalWidget.TEXT, false);
             return;
         }
 
+        renderTechnical(market);
+
         LinearLayout memo = card(content);
-        text(memo, "Research note", 18, Color.WHITE, true);
+        text(memo, "Research note", 18, SignalWidget.INK, true);
         text(memo, a.stance, 27, tone(a.stance), true);
         if (regime != null && !Double.isNaN(regime.score))
             text(memo, "Market backdrop: " + regime.zone.toLowerCase(Locale.US) + ", " + Math.round(regime.score) + "/100.", 15, SignalWidget.TEXT, false);
-        bullets(memo, "Supports", a.supports, SignalWidget.MINT);
+        bullets(memo, "Supports", a.supports, SignalWidget.GREEN);
         bullets(memo, "Risks", a.risks, SignalWidget.RED);
-        text(memo, "What would change the trend", 15, Color.WHITE, true);
+        text(memo, "What would change the trend", 15, SignalWidget.INK, true);
         text(memo, "A daily close " + (a.close > a.sma200 ? "below " : "above ") + Market.price(a.sma200) + ", the 200-day average ("
             + signed(100 * (a.sma200 / a.close - 1)) + " from the last close).", 15, SignalWidget.TEXT, false);
         text(memo, "The stance counts trend evidence. It is not a forecast, and the tested models have no after-cost edge.", 13, SignalWidget.AMBER, false);
 
         LinearLayout trend = card(content);
-        text(trend, "Trend and momentum", 18, Color.WHITE, true);
-        row(trend, "50-day average", Market.price(a.sma50), Color.WHITE);
-        row(trend, "200-day average", Market.price(a.sma200), Color.WHITE);
-        row(trend, "30-day return", signed(a.r30), Color.WHITE);
-        row(trend, "90-day return", signed(a.r90), Color.WHITE);
-        row(trend, "1-year return", signed(a.r365), Color.WHITE);
-        if (coin != 0) row(trend, "90-day return minus BTC", signed(a.relative90), Color.WHITE);
-        row(trend, "RSI, 14 days", number(a.rsi), Color.WHITE);
+        text(trend, "Trend and momentum", 18, SignalWidget.INK, true);
+        row(trend, "50-day average", Market.price(a.sma50), SignalWidget.INK);
+        row(trend, "200-day average", Market.price(a.sma200), SignalWidget.INK);
+        row(trend, "30-day return", signed(a.r30), SignalWidget.INK);
+        row(trend, "90-day return", signed(a.r90), SignalWidget.INK);
+        row(trend, "1-year return", signed(a.r365), SignalWidget.INK);
+        if (coin != 0) row(trend, "90-day return minus BTC", signed(a.relative90), SignalWidget.INK);
+        row(trend, "RSI, 14 days", number(a.rsi), SignalWidget.INK);
 
         LinearLayout risk = card(content);
-        text(risk, "Risk, last 365 days", 18, Color.WHITE, true);
-        row(risk, "Volatility, 30 days annualized", percent(a.vol30), Color.WHITE);
-        row(risk, "Volatility rank in 1-year range", percent(100 * a.volRank), Color.WHITE);
-        row(risk, "1-day value at risk, 95%", percent(a.var95), Color.WHITE);
-        row(risk, "1-day expected shortfall, 95%", percent(a.es95), Color.WHITE);
-        row(risk, "Maximum drawdown", percent(a.maxDrawdown), Color.WHITE);
-        row(risk, "Sharpe ratio, zero cash rate", number(a.sharpe), Color.WHITE);
-        row(risk, "Sortino ratio", number(a.sortino), Color.WHITE);
+        text(risk, "Risk, last 365 days", 18, SignalWidget.INK, true);
+        row(risk, "Volatility, 30 days annualized", percent(a.vol30), SignalWidget.INK);
+        row(risk, "Volatility rank in 1-year range", percent(100 * a.volRank), SignalWidget.INK);
+        row(risk, "1-day value at risk, 95%", percent(a.var95), SignalWidget.INK);
+        row(risk, "1-day expected shortfall, 95%", percent(a.es95), SignalWidget.INK);
+        row(risk, "Maximum drawdown", percent(a.maxDrawdown), SignalWidget.INK);
+        row(risk, "Sharpe ratio, zero cash rate", number(a.sharpe), SignalWidget.INK);
+        row(risk, "Sortino ratio", number(a.sortino), SignalWidget.INK);
         if (coin != 0) {
-            row(risk, "Beta to BTC, 90 days", number(a.beta), Color.WHITE);
-            row(risk, "Correlation to BTC, 90 days", number(a.corr), Color.WHITE);
+            row(risk, "Beta to BTC, 90 days", number(a.beta), SignalWidget.INK);
+            row(risk, "Correlation to BTC, 90 days", number(a.corr), SignalWidget.INK);
         }
 
         LinearLayout futures = card(content);
-        text(futures, "Perpetual futures", 18, Color.WHITE, true);
+        text(futures, "Perpetual futures", 18, SignalWidget.INK, true);
         Market.Perp perp = perps == null ? null : perps[coin];
         if (perp == null) text(futures, loading ? "Loading…" : "Kraken Futures data unavailable.", 15, SignalWidget.TEXT, false);
         else {
-            row(futures, "Funding, annualized", signed(perp.hourlyFunding * 24 * 365 * 100), Color.WHITE);
-            row(futures, "Mark price vs index", String.format(Locale.US, "%+.3f%%", perp.basisPct), Color.WHITE);
-            row(futures, "Open interest on Kraken", dollars(perp.openInterestUsd), Color.WHITE);
+            row(futures, "Funding, annualized", signed(perp.hourlyFunding * 24 * 365 * 100), SignalWidget.INK);
+            row(futures, "Mark price vs index", String.format(Locale.US, "%+.3f%%", perp.basisPct), SignalWidget.INK);
+            row(futures, "Open interest on Kraken", dollars(perp.openInterestUsd), SignalWidget.INK);
             text(futures, "Positive funding means longs pay shorts.", 13, SignalWidget.TEXT, false);
         }
 
         if (a.rule != null) {
             LinearLayout check = card(content);
-            text(check, "Does the trend rule work here?", 18, Color.WHITE, true);
+            text(check, "Does the trend rule work here?", 18, SignalWidget.INK, true);
             text(check, "Replay of holding only above the 200-day average, last " + a.rule.days + " days, 0.85% cost per fill.", 14, SignalWidget.TEXT, false);
-            row(check, "Trend rule return", signed(a.rule.rule), Color.WHITE);
-            row(check, "Buy and hold return", signed(a.rule.hold), Color.WHITE);
-            row(check, "Trend rule max drawdown", percent(a.rule.ruleDrawdown), Color.WHITE);
-            row(check, "Buy and hold max drawdown", percent(a.rule.holdDrawdown), Color.WHITE);
-            row(check, "Position changes", a.rule.switches + "", Color.WHITE);
+            row(check, "Trend rule return", signed(a.rule.rule), SignalWidget.INK);
+            row(check, "Buy and hold return", signed(a.rule.hold), SignalWidget.INK);
+            row(check, "Trend rule max drawdown", percent(a.rule.ruleDrawdown), SignalWidget.INK);
+            row(check, "Buy and hold max drawdown", percent(a.rule.holdDrawdown), SignalWidget.INK);
+            row(check, "Position changes", a.rule.switches + "", SignalWidget.INK);
             text(check, "One short sample. Too few trades to prove an edge.", 13, SignalWidget.AMBER, false);
         }
 
         LinearLayout size = card(content);
-        text(size, "Position size guide", 18, Color.WHITE, true);
+        text(size, "Position size guide", 18, SignalWidget.INK, true);
         double equity = equity(), stop = STOP_ATRS * a.atrPct;
         if (equity <= 0) text(size, "Enter holdings or cash in Portfolio to size a position.", 15, SignalWidget.TEXT, false);
         else {
-            row(size, "Portfolio value", dollars(equity), Color.WHITE);
-            row(size, "Stop distance, 2 × 14-day ATR", percent(stop), Color.WHITE);
-            row(size, "Largest position for 1% loss at stop", dollars(Research.positionSize(equity, RISK_PCT, stop)), Color.WHITE);
+            row(size, "Portfolio value", dollars(equity), SignalWidget.INK);
+            row(size, "Stop distance, 2 × 14-day ATR", percent(stop), SignalWidget.INK);
+            row(size, "Largest position for 1% loss at stop", dollars(Research.positionSize(equity, RISK_PCT, stop)), SignalWidget.INK);
             text(size, "Excludes fees and gaps through the stop. No leverage.", 13, SignalWidget.TEXT, false);
         }
     }
 
+    private void renderTechnical(Market.Snapshot market) {
+        long now = System.currentTimeMillis();
+        boolean live = fourHourCoin == coin && fourHour != null && Technical.current(fourHour.bars, Technical.FOUR_HOURS, now);
+        double price = live && fourHour.fetched > market.fetched ? fourHour.price : market.price;
+        Technical.Frame week = Technical.frame(Technical.weekly(market.bars), 7 * Research.DAY),
+            day = Technical.frame(market.bars, Research.DAY),
+            hours = live ? Technical.frame(fourHour.bars, Technical.FOUR_HOURS) : null;
+        Technical.Daily d = Technical.daily(market.bars, price);
+        String summary = Technical.summary(week, day, hours);
+        LinearLayout card = card(content);
+        text(card, "Technical read", 18, SignalWidget.INK, true);
+        text(card, summary, 27, summary.endsWith("ptrend") ? SignalWidget.GREEN
+            : summary.endsWith("owntrend") ? SignalWidget.RED : SignalWidget.AMBER, true);
+        frameRow(card, "Weekly", week, "weeks", "Not enough history");
+        frameRow(card, "Daily", day, "days", "Not enough history");
+        frameRow(card, "4-hour", hours, "candles", fourHourLoading ? "Loading…" : "Unavailable");
+        text(card, "Price levels", 15, SignalWidget.INK, true);
+        row(card, "Next resistance", levelText(d.resistance, price), SignalWidget.INK);
+        row(card, "Next support", levelText(d.support, price), SignalWidget.INK);
+        text(card, "Strength", 15, SignalWidget.INK, true);
+        row(card, "Trend strength, ADX 14", Math.round(d.adx) + (d.adx >= 25 ? " · strong" : d.adx >= 20 ? " · building" : " · weak"), SignalWidget.INK);
+        if (day != null) row(card, "Daily MACD", (day.macd > 0 ? "Above" : "Below") + " signal, " + (day.macdRising ? "improving" : "weakening"), SignalWidget.INK);
+        row(card, "Last day's volume", Double.isFinite(d.volumeRatio) ? String.format(Locale.US, "%.1f× 20-day average", d.volumeRatio) : "—", SignalWidget.INK);
+        text(card, "Up means price above the 20-period average and that above the 50. Levels are swing highs and lows from the last 180 days. "
+            + "This describes the chart now. It has not been tested as a trading signal.", 13, SignalWidget.TEXT, false);
+    }
+
+    private void frameRow(LinearLayout root, String label, Technical.Frame f, String unit, String missing) {
+        row(root, label, f == null ? missing : f.trend + " · " + f.age + " " + (f.age == 1 ? unit.substring(0, unit.length() - 1) : unit)
+            + " · RSI " + Math.round(f.rsi), f == null ? SignalWidget.TEXT : f.trend.equals("Up") ? SignalWidget.GREEN
+            : f.trend.equals("Down") ? SignalWidget.RED : SignalWidget.AMBER);
+    }
+
+    private static String levelText(double level, double price) {
+        return Double.isNaN(level) ? "None in 180 days" : Market.price(level) + " · " + signed(100 * (level / price - 1));
+    }
+
     private void renderPortfolio() {
-        text(content, "Portfolio", 29, Color.WHITE, true);
+        text(content, "Portfolio", 29, SignalWidget.INK, true);
         text(content, "Enter coin quantities and cash. They stay on this device.", 15, SignalWidget.TEXT, false);
         LinearLayout inputs = card(content);
         for (int i = 0; i < N; i++) input(inputs, Market.COINS[i] + " quantity", "hold_" + Market.COINS[i]);
@@ -353,7 +421,7 @@ public final class DeskActivity extends DeskScreen {
         line.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(SignalWidget.TEXT);
+        title.setTextColor(getColor(SignalWidget.TEXT));
         title.setTextSize(15);
         line.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         EditText field = new EditText(this);
@@ -427,28 +495,28 @@ public final class DeskActivity extends DeskScreen {
             return;
         }
         LinearLayout risk = card(results);
-        text(risk, "Portfolio risk", 18, Color.WHITE, true);
-        text(risk, dollars(p.total), 31, Color.WHITE, true);
-        row(risk, "1-day value at risk, 95%", loss(p, p.var95), Color.WHITE);
-        row(risk, "1-day expected shortfall, 95%", loss(p, p.es95), Color.WHITE);
-        row(risk, "Annualized volatility", percent(p.vol), Color.WHITE);
-        row(risk, "Beta to BTC", number(p.beta), Color.WHITE);
-        row(risk, "Diversification ratio", number(p.diversification), Color.WHITE);
+        text(risk, "Portfolio risk", 18, SignalWidget.INK, true);
+        text(risk, dollars(p.total), 31, SignalWidget.INK, true);
+        row(risk, "1-day value at risk, 95%", loss(p, p.var95), SignalWidget.INK);
+        row(risk, "1-day expected shortfall, 95%", loss(p, p.es95), SignalWidget.INK);
+        row(risk, "Annualized volatility", percent(p.vol), SignalWidget.INK);
+        row(risk, "Beta to BTC", number(p.beta), SignalWidget.INK);
+        row(risk, "Diversification ratio", number(p.diversification), SignalWidget.INK);
         text(risk, "Applies today's weights to the last 365 daily returns. A ratio near 1 means little diversification.", 13, SignalWidget.TEXT, false);
 
         LinearLayout stress = card(results);
-        text(stress, "Stress tests", 18, Color.WHITE, true);
+        text(stress, "Stress tests", 18, SignalWidget.INK, true);
         row(stress, "BTC falls 20%, others follow beta", signedDollars(-.2 * p.beta * p.total), SignalWidget.RED);
         row(stress, "Every coin falls 30%", signedDollars(-.3 * (p.total - cash)), SignalWidget.RED);
         row(stress, "Worst day of the last year", signedDollars(p.worstDay / 100 * p.total), SignalWidget.RED);
         row(stress, "Worst drawdown of the last year", loss(p, p.maxDrawdown), SignalWidget.RED);
 
         LinearLayout mix = card(results);
-        text(mix, "Where the risk comes from", 18, Color.WHITE, true);
+        text(mix, "Where the risk comes from", 18, SignalWidget.INK, true);
         for (int i = 0; i < N; i++) if (values[i] > 0)
             row(mix, Market.COINS[i] + "\n" + dollars(values[i]) + " · weight " + percent(100 * p.weight[i])
-                + "\nEqual-volatility weight " + percent(100 * p.inverseVol[i]), percent(100 * p.riskShare[i]) + " of risk", Color.WHITE);
-        if (cash > 0) row(mix, "Cash", percent(100 * cash / p.total) + " weight", Color.WHITE);
+                + "\nEqual-volatility weight " + percent(100 * p.inverseVol[i]), percent(100 * p.riskShare[i]) + " of risk", SignalWidget.INK);
+        if (cash > 0) row(mix, "Cash", percent(100 * cash / p.total) + " weight", SignalWidget.INK);
         text(mix, "Equal-volatility weights are a reference for comparison, not advice to rebalance.", 13, SignalWidget.TEXT, false);
     }
 
@@ -464,20 +532,28 @@ public final class DeskActivity extends DeskScreen {
         TextView left = new TextView(this), right = new TextView(this);
         left.setText(label);
         left.setTextSize(15);
-        left.setTextColor(SignalWidget.TEXT);
+        left.setTextColor(getColor(SignalWidget.TEXT));
         right.setText(value);
         right.setTextSize(15);
-        right.setTextColor(color);
+        right.setTextColor(getColor(color));
         right.setGravity(Gravity.END);
-        line.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-        params.setMarginStart(dp(12));
-        line.addView(right, params);
+        if (getResources().getConfiguration().fontScale > 1.3f) {
+            // Large text needs the full width, so the value goes under its label.
+            line.setOrientation(LinearLayout.VERTICAL);
+            line.setGravity(Gravity.START);
+            line.addView(left);
+            line.addView(right);
+        } else {
+            line.addView(left, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.setMarginStart(dp(12));
+            line.addView(right, params);
+        }
         root.addView(line);
     }
 
     private static int tone(String label) {
-        return label.equals("Constructive") || label.equals("Risk-on") ? SignalWidget.MINT
+        return label.equals("Constructive") || label.equals("Risk-on") ? SignalWidget.GREEN
             : label.equals("Defensive") || label.equals("Risk-off") ? SignalWidget.RED : SignalWidget.AMBER;
     }
 

@@ -75,6 +75,27 @@ public final class ResearchTest {
         check(Research.portfolio(new double[]{1, 1}, 0, pair) == null, "missing history is not ignored");
 
         check(near(Research.positionSize(10_000, 1, 8), 1250) && near(Research.positionSize(10_000, 1, .5), 10_000), "unlevered sizing");
-        System.out.println("Research: regime parity, risk, portfolio, trend replay and data guards passed.");
+
+        double[] rise = new double[100], fall = new double[100];
+        for (int i = 0; i < 100; i++) { rise[i] = 100 + i; fall[i] = 300 - i; }
+        Technical.Frame up = Technical.frame(bars(rise), Research.DAY), down = Technical.frame(bars(fall), Research.DAY);
+        check(up.trend.equals("Up") && up.age == 99 && near(up.rsi, 100) && up.macd > 0, "steady rise");
+        check(down.trend.equals("Down") && down.macd < 0, "steady fall");
+        check(near(Technical.adx(bars(rise), 14), 100), "one-way market has full trend strength");
+        check(Technical.frame(gap, Research.DAY) == null && Technical.frame(bars(rise).subList(0, 59), Research.DAY) == null, "frame guards");
+        check(Technical.summary(up, up, down).equals("Pullback in an uptrend") && Technical.summary(down, down, up).equals("Bounce in a downtrend")
+            && Technical.summary(up, down, up).equals("No clear trend") && Technical.summary(up, up, null).equals("Uptrend"), "summary");
+        // Day 20,000 is a Friday, so the first full week starts three days later.
+        List<SignalMath.Bar> weeks = Technical.weekly(bars(rise));
+        check(weeks.size() == 13 && weeks.get(0).time == 20_003L * Research.DAY && near(weeks.get(0).open, 103)
+            && near(weeks.get(0).close, 109) && near(weeks.get(0).high, 109 * 1.01) && near(weeks.get(0).volume, 7), "weekly candles");
+        double[] swing = new double[100];
+        for (int i = 0; i < 100; i++) swing[i] = 100 + 10 * Math.abs(i % 20 - 10) / 10.0;
+        Technical.Daily mid = Technical.daily(bars(swing), 105), broken = Technical.daily(bars(swing), 120);
+        check(near(mid.support, 99) && near(mid.resistance, 110 * 1.01) && near(mid.volumeRatio, 1), "nearest levels");
+        check(near(broken.support, 110 * 1.01) && Double.isNaN(broken.resistance), "broken resistance becomes support");
+        long close = (20_000L + 100) * Research.DAY * 1000;
+        check(Technical.current(bars(rise), Research.DAY, close) && !Technical.current(bars(rise), Research.DAY, close + Research.DAY * 1000), "frame freshness");
+        System.out.println("Research: regime parity, risk, portfolio, trend replay, technical read and data guards passed.");
     }
 }

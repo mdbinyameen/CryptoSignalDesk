@@ -266,7 +266,7 @@ final class Research {
             && bars.get(bars.size() - 1).time == btc.get(btc.size() - 1).time;
     }
 
-    private static double[] closes(List<SignalMath.Bar> bars) {
+    static double[] closes(List<SignalMath.Bar> bars) {
         double[] c = new double[bars.size()];
         for (int i = 0; i < c.length; i++) c[i] = bars.get(i).close;
         return c;
@@ -325,7 +325,7 @@ final class Research {
         return (double) below / n;
     }
 
-    private static double rsi(double[] c, int n) {
+    static double rsi(double[] c, int n) {
         double gain = 0, loss = 0;
         for (int i = c.length - n; i < c.length; i++) {
             double d = c[i] - c[i - 1];

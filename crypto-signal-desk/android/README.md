@@ -3,9 +3,9 @@
 The native Android 8.0+ app opens on four tabs.
 
 - **Markets** scores the crypto regime from 0 to 100 and summarizes eight coins.
-- **Research** gives each coin a stance with its supporting evidence and risks. It covers trend, volatility, value at risk, expected shortfall, drawdown, Sharpe, beta, futures funding and a costed replay of the 200-day trend rule.
+- **Research** gives each coin a stance with its supporting evidence and risks. A technical read shows weekly, daily and four-hour trend, RSI, MACD, ADX, volume and the nearest support and resistance. The tab also covers volatility, value at risk, expected shortfall, drawdown, Sharpe, beta, futures funding and a costed replay of the 200-day trend rule.
 - **Portfolio** takes your coin quantities and cash, then shows risk, stress tests and each coin's share of risk. Entries stay on the device.
-- **Forecasts** opens the paper forecast screen described below.
+- **Forecasts** shows the paper forecasts described below.
 
 The first three tabs use up to 720 closed daily Kraken candles and Kraken Futures tickers. They refresh when opened if data is over 15 minutes old. Analysis needs one gap-free year for the coin and BTC. Risk figures replay past returns, so future losses can be larger.
 
@@ -33,7 +33,7 @@ With a JDK installed, from this directory:
 mkdir -p build/signal-tests
 javac -d build/signal-tests src/app/signals/cryptodesk/SignalMath.java test/SignalMathTest.java
 java -cp build/signal-tests app.signals.cryptodesk.SignalMathTest
-javac -encoding UTF-8 -d build/signal-tests src/app/signals/cryptodesk/{SignalMath,Research}.java test/ResearchTest.java
+javac -encoding UTF-8 -d build/signal-tests src/app/signals/cryptodesk/{SignalMath,Research,Technical}.java test/ResearchTest.java
 java -cp build/signal-tests app.signals.cryptodesk.ResearchTest
 ```
 
@@ -45,4 +45,6 @@ Open the repository's **Actions** tab, select **Verify and build Android APK**, 
 
 The CI build signs with a newly generated test key on every run. Android will not accept it as an in-place update of a build signed with another key. To retain upgrade compatibility, use the same private signing key with a local build script; never commit or share that key. Uninstalling an earlier incompatible build removes its local widget settings and saved holdings.
 
-With a conventional Android SDK (platform 35/build tools 35.0.0), JDK 17+, OpenSSL and zip, run `bash build-standard.sh`. Local builds create a signing key in `.signing` once and reuse it, so later builds install as updates. Back up that directory. To build against another installed platform, set `PLATFORM` to its `android.jar`.
+With a conventional Android SDK (platform 36, build tools 35.0.0), JDK 17+, OpenSSL and zip, run `bash build-standard.sh`. Local builds create a signing key in `.signing` once and reuse it, so later builds install as updates. Back up that directory. To build against another installed platform, set `PLATFORM` to its `android.jar`.
+
+Set `BUNDLETOOL` to the path of [bundletool](https://github.com/google/bundletool/releases) to also build the signed App Bundle that Google Play requires.

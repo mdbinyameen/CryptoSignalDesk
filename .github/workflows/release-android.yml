@@ -1,0 +1,66 @@
+name: Release Android app
+
+# Every app change merged to main goes to the Play internal testing track.
+# Promotion to production stays a manual step in Play Console.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'crypto-signal-desk/android/src/**'
+      - 'crypto-signal-desk/android/res/**'
+      - 'crypto-signal-desk/android/AndroidManifest.xml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-android
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: google-play
+    defaults:
+      run:
+        working-directory: crypto-signal-desk/android
+    env:
+      BUNDLETOOL_VERSION: 1.18.3
+      BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+    steps:
+      # Actions are pinned to commits because this job can read the signing key.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: ''
+      - run: bash test/run.sh
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Build signed App Bundle
+        env:
+          UPLOAD_KEY_BASE64: ${{ secrets.UPLOAD_KEY_BASE64 }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: |
+          [[ -n "$UPLOAD_KEY_BASE64" && -n "$UPLOAD_KEY_PASSWORD" ]] || { echo '::error::Add the signing secrets to the google-play environment.'; exit 1; }
+          export SIGN_DIR="$RUNNER_TEMP/signing" BUNDLETOOL="$RUNNER_TEMP/bundletool.jar" VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          (umask 077; mkdir -p "$SIGN_DIR"; base64 -d <<< "$UPLOAD_KEY_BASE64" > "$SIGN_DIR/widget.p12"; printf '%s\n' "$UPLOAD_KEY_PASSWORD" > "$SIGN_DIR/password")
+          curl -fsSL -o "$BUNDLETOOL" "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          echo "$BUNDLETOOL_SHA256  $BUNDLETOOL" | sha256sum -c -
+          bash build-standard.sh
+          rm -rf "$SIGN_DIR"
+      - name: Upload to Play internal testing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: python3 play-upload.py build/Quant-Signal-Desk.aab internal
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="$(sed -n 's/.*versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)"
+          gh release create "android-v$name-$((100 + GITHUB_RUN_NUMBER))" build/Quant-Signal-Desk.apk build/Quant-Signal-Desk.apk.sha256 --target "$GITHUB_SHA" --title "Android $name ($((100 + GITHUB_RUN_NUMBER)))" --generate-notes
